@@ -7,6 +7,7 @@ import { assertFullTrustedRPCSupport } from '../utils/assertFullTrustedRPCSuppor
 import { generateRemoteId } from '../utils/generateRemoteId.js';
 import { PasswordRateLimiter } from '../utils/PasswordRateLimiter.js';
 import { validatePassword } from '../utils/validatePassword.js';
+import { waitForAuthReady } from '../utils/waitForAuthReady.js';
 
 export type ClientHostOptions<Constructor extends typeof PerfectWS = typeof PerfectWS> = {
     id?: string;
@@ -199,9 +200,18 @@ export class ClientHost<Constructor extends typeof PerfectWS = typeof PerfectWS>
             return;
         }
 
+        const remoteReady = waitForAuthReady(forceWS, AbortSignal.timeout(this.REQUEST_TIME_OUT));
+
         if (!await this._finalizeInitializeServer(router)) {
             if (this._options.logAuthFlow) console.log(`[PerfectWS::ClientHost] Server disconnected during internal initialization (${ serverId })`);
             forceWS.close(3000, "Server disconnected during internal initialization");
+            return;
+        }
+
+        // Until the server reports ready, its temporary auth router may answer requests meant for the persistent one.
+        if (!await remoteReady) {
+            if (this._options.logAuthFlow) console.log(`[PerfectWS::ClientHost] Server did not report ready (${ serverId })`);
+            forceWS.close(3000, "Server did not report ready");
             return;
         }
 

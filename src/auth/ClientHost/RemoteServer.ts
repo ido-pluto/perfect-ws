@@ -1,6 +1,6 @@
 import { PerfectWS } from '../../PerfectWS.js';
 import { WebSocketForce, WSLike } from '../../utils/WebSocketForce.js';
-import { DEFAULT_DELAY_BEFORE_RECONNECT, DEFAULT_PASSWORD_FAILURE_RECONNECT_DELAY, isPasswordRejectionCloseCode, RATE_LIMITED_CLOSE_CODE, WRONG_PASSWORD_CLOSE_CODE } from '../config.js';
+import { AUTH_READY_MESSAGE, DEFAULT_DELAY_BEFORE_RECONNECT, DEFAULT_PASSWORD_FAILURE_RECONNECT_DELAY, isPasswordRejectionCloseCode, RATE_LIMITED_CLOSE_CODE, WRONG_PASSWORD_CLOSE_CODE } from '../config.js';
 import { assertFullTrustedRPCSupport } from '../utils/assertFullTrustedRPCSupport.js';
 import { generateRemoteId } from '../utils/generateRemoteId.js';
 import { sleep } from '../../utils/sleepPromise.js';
@@ -276,6 +276,7 @@ export class RemoteServer<Constructor extends typeof PerfectWS = typeof PerfectW
 
             await send({ fullTrustedRPC: !!this._options.fullTrustedRPC }, true);
             registerClient(thisClientId);
+            wsClient.send(AUTH_READY_MESSAGE);
         });
     }
 

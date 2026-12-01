@@ -8,6 +8,7 @@ import { ServerHost } from '../src/auth/ServerHost/ServerHost.ts';
 import { DEFAULT_DELAY_BEFORE_RECONNECT, DEFAULT_PASSWORD_FAILURE_RECONNECT_DELAY, DEFAULT_PASSWORD_RATE_LIMIT_MAX_ATTEMPTS, DEFAULT_PASSWORD_RATE_LIMIT_WINDOW_MS } from '../src/auth/config.ts';
 import { PerfectWS } from '../src/PerfectWS.ts';
 import { PerfectWSAdvanced } from '../src/PerfectWSAdvanced/PerfectWSAdvanced.ts';
+import { NetworkEventListener } from '../src/utils/NetworkEventListener.ts';
 import { WSLike } from '../src/utils/WebSocketForce.ts';
 import { sleep } from '../src/utils/sleepPromise.ts';
 import { waitFor } from './utils/waitFor.ts';
@@ -584,6 +585,41 @@ describe('auth hosts - same-id reconnect handoff', () => {
         await waitFor(() => remote2.router.isServerConnected, 3000);
         expect(await remote2.router.request('/ping', {}, { timeout: 1000 })).toEqual({ clientId: 'same-client-id' });
     }, 10000);
+});
+
+describe('auth hosts - requests in flight during a reconnect', () => {
+    it.each([false, true])('ClientHost keeps its request when RemoteServer reconnects (debugging: %s)', async (debugging) => {
+        const { port, wss } = await nextServer();
+        const host = new ClientHost({ debugging, password: 'x', wsServer: wss });
+        const remote = new RemoteServer({ debugging, password: 'x', delayBeforeReconnect: 50 });
+        cleanupCallbacks.add(() => { remote.stop(); host.stop(); });
+
+        let finish!: (result: string) => void;
+        const job = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
+        remote.router.on('/job', job);
+        host.start();
+        await remote.attachClient(`ws://localhost:${port}`);
+
+        const events = new NetworkEventListener();
+        const resumed = vi.fn();
+        events.on('___request.connected', resumed);
+        const result = host.router.request('/job', {}, { events, timeout: 5000 });
+        result.catch(() => { });
+
+        await waitFor(() => job.mock.calls.length === 1, 3000);
+
+        // The bug is a race, so a single reconnect can pass by luck.
+        for (let drop = 1; drop <= 3; drop++) {
+            const [socket] = remote.clients.values();
+            socket.close(3000, 'network drop');
+            await waitFor(() => resumed.mock.calls.length === drop, 3000);
+        }
+
+        finish('finished');
+
+        await expect(result).resolves.toBe('finished');
+        expect(job).toHaveBeenCalledOnce();
+    }, 15000);
 });
 
 describe('auth hosts - RemoteServer with multiple simultaneous ClientHost connections', () => {

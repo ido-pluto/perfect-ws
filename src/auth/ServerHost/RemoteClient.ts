@@ -1,9 +1,10 @@
 import { PerfectWS } from '../../PerfectWS.js';
 import { WebSocketForce, WSLike } from '../../utils/WebSocketForce.js';
-import { AUTH_READY_MESSAGE, DEFAULT_DELAY_BEFORE_RECONNECT, DEFAULT_PASSWORD_FAILURE_RECONNECT_DELAY, isPasswordRejectionCloseCode, RATE_LIMITED_CLOSE_CODE, WRONG_PASSWORD_CLOSE_CODE } from '../config.js';
+import { DEFAULT_DELAY_BEFORE_RECONNECT, DEFAULT_PASSWORD_FAILURE_RECONNECT_DELAY, isPasswordRejectionCloseCode, RATE_LIMITED_CLOSE_CODE, WRONG_PASSWORD_CLOSE_CODE } from '../config.js';
 import { assertFullTrustedRPCSupport } from '../utils/assertFullTrustedRPCSupport.js';
 import { generateRemoteId } from '../utils/generateRemoteId.js';
 import { sleep } from '../../utils/sleepPromise.js';
+import { waitForAuthReady } from '../utils/waitForAuthReady.js';
 
 export type RemoteClientOptions<Constructor extends typeof PerfectWS = typeof PerfectWS> = {
     password?: string;
@@ -251,24 +252,7 @@ export class RemoteClient<Constructor extends typeof PerfectWS = typeof PerfectW
 
             if (this._options.logAuthFlow) console.log(`[PerfectWS::RemoteClient] Connection initialized (serverId=${ this._serverId })`);
 
-            const hostReady = new Promise<boolean>(resolve => {
-                const cleanup = () => {
-                    wsServer.removeEventListener('message', onMessage);
-                    wsServer.removeEventListener('close', onClose);
-                };
-                const onMessage = (event: any) => {
-                    if (String(event.data) !== AUTH_READY_MESSAGE) return;
-                    cleanup();
-                    resolve(true);
-                };
-                const onClose = () => {
-                    cleanup();
-                    resolve(false);
-                };
-
-                wsServer.addEventListener('message', onMessage);
-                wsServer.addEventListener('close', onClose);
-            });
+            const hostReady = waitForAuthReady(wsServer);
 
             await send({ fullTrustedRPC: !!this._options.fullTrustedRPC }, true);
             detachAuthSocket();

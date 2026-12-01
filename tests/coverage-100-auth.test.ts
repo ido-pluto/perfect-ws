@@ -41,6 +41,13 @@ function rawSocket(readyState = WebSocketForce.OPEN) {
     };
 }
 
+function reportRemoteReady(host: ClientHost, socket: ReturnType<typeof rawSocket>) {
+    vi.spyOn(host as any, '_finalizeInitializeServer').mockImplementation(async () => {
+        socket.emit('message', { data: AUTH_READY_MESSAGE });
+        return true;
+    });
+}
+
 function fakeWSServer() {
     const listeners = new Map<string, Function>();
     return {
@@ -157,9 +164,9 @@ describe('ClientHost remaining failure paths', () => {
         cleanups.push(() => host.stop());
         vi.spyOn(host as any, '_passwordValidation').mockResolvedValue(true);
         vi.spyOn(host as any, '_getServerId').mockResolvedValue('server');
-        vi.spyOn(host as any, '_finalizeInitializeServer').mockResolvedValue(true);
         const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
         const open = rawSocket();
+        reportRemoteReady(host, open);
         const off = vi.spyOn(WebSocketForce.prototype, 'off');
 
         await (host as any)._onConnection(open.ws);
@@ -173,15 +180,32 @@ describe('ClientHost remaining failure paths', () => {
         cleanups.push(() => host.stop());
         vi.spyOn(host as any, '_passwordValidation').mockResolvedValue(true);
         vi.spyOn(host as any, '_getServerId').mockResolvedValue('server');
-        vi.spyOn(host as any, '_finalizeInitializeServer').mockResolvedValue(true);
         vi.spyOn((host as any)._client, 'setServer').mockImplementation(() => {
             throw new Error('released');
         });
         const open = rawSocket();
+        reportRemoteReady(host, open);
 
         await (host as any)._onConnection(open.ws);
 
         expect(open.ws.close).toHaveBeenCalledWith(3000, 'Unable to attach authenticated server');
+        expect(host.serverId).toBeUndefined();
+    });
+
+    it('closes a server that never reports ready', async () => {
+        const host = new ClientHost({ debugging: true, logAuthFlow: true });
+        host.REQUEST_TIME_OUT = 10;
+        cleanups.push(() => host.stop());
+        vi.spyOn(host as any, '_passwordValidation').mockResolvedValue(true);
+        vi.spyOn(host as any, '_getServerId').mockResolvedValue('server');
+        vi.spyOn(host as any, '_finalizeInitializeServer').mockResolvedValue(true);
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        const open = rawSocket();
+
+        await (host as any)._onConnection(open.ws);
+
+        expect(open.ws.close).toHaveBeenCalledWith(3000, 'Server did not report ready');
+        expect(log).toHaveBeenCalledWith('[PerfectWS::ClientHost] Server did not report ready (server)');
         expect(host.serverId).toBeUndefined();
     });
 });
