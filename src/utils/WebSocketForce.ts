@@ -75,6 +75,8 @@ export class WebSocketForce<WSType extends WSLike = WSLike> {
 
     constructor(ws: WSType) {
         this._ws = ws;
+        // Node crashes on an 'error' event nobody listens to. The socket closes itself after an error.
+        ws.addEventListener('error', () => { });
     }
 
     private _registerNativeCloseHandler(): void {

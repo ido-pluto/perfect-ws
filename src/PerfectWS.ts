@@ -374,7 +374,11 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
                 return;
             }
             data = null;
-            this._onServerResponse(parsedData, server);
+            try {
+                this._onServerResponse(parsedData, server);
+            } catch (error) {
+                this._closeOnInvalidMessage(server, error);
+            }
         };
 
         const onOpen = async () => {
@@ -1330,6 +1334,11 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
         request.callback(deserializedResponse, error, down);
     }
 
+    private _closeOnInvalidMessage(socket: WebSocketForce<WSLike>, error: unknown) {
+        if (this.config.verbose) console.log('[PerfectWS] Invalid message, closing the connection:', error);
+        socket.forceClose(1008, 'Invalid message');
+    }
+
     private async _onRequest(clientData: any, client: WebSocketForce<WSType>): Promise<void> {
         const { method, requestId, data, event, packetId, clientId: claimedClientId, timeout: claimedRequestTimeout } = clientData;
 
@@ -2194,7 +2203,8 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
                     return;
                 }
                 data = null;
-                router._onRequest(parsedData, socketAsWSForce);
+                router._onRequest(parsedData, socketAsWSForce)
+                    .catch(error => router._closeOnInvalidMessage(socketAsWSForce, error));
             };
 
             if (router.config.runPingLoop) {

@@ -5,6 +5,7 @@ import { PerfectWSError } from '../src/PerfectWSError.ts';
 import { PerfectWSSubRoute } from '../src/PerfectWSSubRoute.ts';
 import { PerfectWS } from '../src/PerfectWS.ts';
 import { WebSocket } from 'ws';
+import { EventEmitter } from 'node:events';
 
 describe('Utility Classes', () => {
   describe('PerfectWSError', () => {
@@ -304,14 +305,21 @@ describe('Utility Classes', () => {
     it('should handle once method', async () => {
       const promise = wsForce.once('message');
 
-      expect(mockWs.addEventListener).toHaveBeenCalled();
-      const wrappedCallback = (mockWs.addEventListener as Mock).mock.calls[0][1];
+      const wrappedCallback = (mockWs.addEventListener as Mock).mock.calls.find(([type]) => type === 'message')![1];
       const event = new MessageEvent('message', { data: 'test' });
 
       wrappedCallback(event);
 
       const result = await promise;
       expect(result).toBe(event);
+    });
+
+    it('should not let an unhandled socket error crash the process', () => {
+      const emitter = new EventEmitter();
+      const socket = Object.assign(emitter, { addEventListener: (type: string, listener: any) => emitter.on(type, listener) });
+      new WebSocketForce(socket as any);
+
+      expect(() => emitter.emit('error', new Error('invalid frame'))).not.toThrow();
     });
 
     it('should proxy dispatchEvent', () => {

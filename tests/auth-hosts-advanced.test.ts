@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { BSON } from 'bson';
+import { once } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import { ClientHost } from '../src/auth/ClientHost/ClientHost.ts';
@@ -661,6 +663,38 @@ describe('auth hosts - requests in flight during a reconnect', () => {
         expect(statusCheck).toHaveBeenCalledTimes(2);
         expect(job).toHaveBeenCalledOnce();
     }, 15000);
+});
+
+describe('auth hosts - peers that have not logged in', () => {
+    const startHost = async (kind: 'ClientHost' | 'ServerHost') => {
+        const { port, wss } = await nextServer();
+        const host = kind === 'ClientHost'
+            ? new ClientHost({ password: 'x', wsServer: wss })
+            : new ServerHost({ password: 'x', wsServer: wss });
+        cleanupCallbacks.add(() => host.stop());
+        host.start();
+        return port;
+    };
+
+    it.each(['ClientHost', 'ServerHost'] as const)('%s closes a peer that sends a malformed message', async (kind) => {
+        const attacker = connectRaw(await startHost(kind));
+        await waitForOpen(attacker);
+
+        attacker.send(BSON.serialize({ method: '___ack' }));
+
+        const [code] = await once(attacker, 'close');
+        expect(code).toBe(1008);
+    });
+
+    it.each(['ClientHost', 'ServerHost'] as const)('%s survives a peer that sends a broken frame', async (kind) => {
+        const attacker = connectRaw(await startHost(kind));
+        attacker.on('error', () => { });
+        await waitForOpen(attacker);
+
+        (attacker as any)._socket.write(Buffer.from([0x81, 0x01, 0x61]));
+
+        await once(attacker, 'close');
+    });
 });
 
 describe('auth hosts - RemoteServer with multiple simultaneous ClientHost connections', () => {

@@ -1,3 +1,4 @@
+import { BSON } from 'bson';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PerfectWS } from '../src/PerfectWS.js';
 import { PerfectWSAdvanced } from '../src/PerfectWSAdvanced/PerfectWSAdvanced.js';
@@ -1817,5 +1818,38 @@ describe('PerfectWS server delivery and cleanup paths', () => {
         const server = PerfectWS.server();
         server.unregister();
         expect(() => server.attachClient(testSocket().socket)).toThrow(/unregistered/i);
+    });
+});
+
+describe('PerfectWS invalid messages', () => {
+    it('closes the connection of a server that sends a message a client cannot process', () => {
+        const raw = testSocket();
+        clientRouter(raw);
+
+        raw.emit('message', { data: BSON.serialize({ method: '___ack' }) });
+
+        expect(raw.socket.close).toHaveBeenCalledWith(1008, 'Invalid message');
+    });
+
+    it('closes the connection of a client that sends a message a server cannot process', async () => {
+        const raw = testSocket();
+        const server = PerfectWS.server();
+        cleanups.push(server.unregister);
+        vi.spyOn(server.router as any, '_onRequest').mockRejectedValue(new Error('unexpected shape'));
+        server.attachClient(raw.socket);
+
+        raw.emit('message', { data: BSON.serialize({ method: 'anything' }) });
+
+        await vi.waitFor(() => expect(raw.socket.close).toHaveBeenCalledWith(1008, 'Invalid message'));
+    });
+
+    it('logs why the connection was closed when verbose', () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        const raw = testSocket();
+        clientRouter(raw).router.config.verbose = true;
+
+        raw.emit('message', { data: BSON.serialize({ method: '___ack' }) });
+
+        expect(log).toHaveBeenCalledWith('[PerfectWS] Invalid message, closing the connection:', expect.any(TypeError));
     });
 });
