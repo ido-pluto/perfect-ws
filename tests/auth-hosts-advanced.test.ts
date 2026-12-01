@@ -689,6 +689,29 @@ describe('auth hosts - busy streams', () => {
     }, 15000);
 });
 
+describe('auth hosts - clients that never return', () => {
+    it('frees the response of a client that disconnected for good', async () => {
+        const { port, wss } = await nextServer();
+        const host = new ServerHost({ password: 'x', wsServer: wss });
+        cleanupCallbacks.add(() => host.stop());
+        host.router.config.reconnectTimeout = 100;
+        host.router.on('/slow', async () => { await sleep(200); return 'done'; });
+        host.start();
+
+        const socket = connectRaw(port);
+        const remote = new RemoteClient({ password: 'x', wsServer: socket as any });
+        cleanupCallbacks.add(() => remote.stop());
+        remote.start();
+        await remote.router.serverOpen;
+        remote.router.request('/slow', {}, { timeout: 10_000 }).catch(() => { });
+        await waitFor(() => (host.router as any)._activeResponses.size === 1, 3000);
+
+        socket.terminate();
+
+        await waitFor(() => (host.router as any)._activeResponses.size === 0, 3000);
+    });
+});
+
 describe('auth hosts - peers that have not logged in', () => {
     const startHost = async (kind: 'ClientHost' | 'ServerHost') => {
         const { port, wss } = await nextServer();

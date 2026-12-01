@@ -1512,6 +1512,7 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
                         durable = true;
                     }
                     const requiresOperationAck = Boolean(mustDeliver || isDurableControlEvent(data) || prepared.hasLiveResources);
+                    const waitsForClientForever = isDurableControlEvent(data) || prepared.hasLiveResources;
                     const serializedData = data.event
                         ? {
                             ...data,
@@ -1553,7 +1554,7 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
                                 const onClientAdded = () => settle('added');
                                 const onReleased = () => settle('released');
                                 const onAborted = () => settle('aborted');
-                                const timeout = durable ? undefined : setTimeout(() => settle('timeout'), this.config.reconnectTimeout);
+                                const timeout = waitsForClientForever ? undefined : setTimeout(() => settle('timeout'), this.config.reconnectTimeout);
 
                                 const cleanup = () => {
                                     events.off('___request.connected', onClientAdded);

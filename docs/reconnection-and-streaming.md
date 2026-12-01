@@ -42,7 +42,7 @@ const result = await remote.router.request('export', {}, {
 });
 ```
 
-If the connection drops partway through - a network blip, a proxy restart, `remote`'s socket getting force-closed - `RemoteClient`'s reconnect loop redials automatically. The `export` handler, still running server-side the whole time, keeps calling `send()`, and those calls now reach the new socket once it's up. The `callback` above keeps receiving `progress` events picking up roughly where they left off (any `send()` calls made while disconnected are simply delayed until the socket is available again, not dropped), and `result` resolves normally.
+If the connection drops partway through - a network blip, a proxy restart, `remote`'s socket getting force-closed - `RemoteClient`'s reconnect loop redials automatically. The `export` handler, still running server-side the whole time, keeps calling `send()`, and those calls now reach the new socket once it's up. The `callback` above keeps receiving `progress` events picking up roughly where they left off (any `send()` calls made while disconnected are simply delayed until the socket is available again, not dropped), and `result` resolves normally. If the client stays away longer than `reconnectTimeout`, the server drops the answer and releases the request.
 
 This all happens because `remote` is the *same running instance* across the reconnect - `RemoteClient` reuses its own `router` and only swaps the underlying socket. Nothing about this is specific to `RemoteClient`; it's exactly as true if you call `setServer(newWs)` yourself on any non-`temp` `PerfectWS.client()`.
 
