@@ -219,8 +219,9 @@ Configure behavior via `router.config` (e.g. `host.router.config.pingIntervalMs 
 - Prevents stack overflow from deeply nested or circular structures
 - Values beyond this depth are left for BSON without further advanced-transform traversal; they are not replaced with `null`
 
-**`maxMessageSize`** (default: `Infinity`, `PerfectWSAdvanced` only)
-- Maximum binary value size accepted by the advanced binary transform. Auth hosts separately default their WebSocket payload limit to 30MB.
+**`maxMessageSize`** (default: `Infinity`; 30MB on the auth classes)
+- Largest message the router sends, in bytes. A bigger one is refused before sending: `request()` rejects with `messageTooLarge` instead of the peer closing the connection. Keep it equal on both peers.
+- `PerfectWSAdvanced` applies the same limit to each binary value.
 
 **`fullTrustedRPC`** (default: false, `PerfectWSAdvanced` only)
 - Enables [PureRPC](pure-rpc.md) live handles. Both peers must opt in.

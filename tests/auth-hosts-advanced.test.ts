@@ -735,6 +735,36 @@ describe('auth hosts - password attempts', () => {
     });
 });
 
+describe('auth hosts - oversized messages', () => {
+    const startPair = async () => {
+        const { port, wss } = await nextServer();
+        const host = new ServerHost({ password: 'x', wsServer: wss, maxMessageSize: 1024 });
+        const remote = new RemoteClient({ password: 'x', url: `ws://localhost:${port}`, maxMessageSize: 1024 });
+        cleanupCallbacks.add(() => { remote.stop(); host.stop(); });
+        host.router.on('/echo', (data: any) => data.size ? 'x'.repeat(data.size) : 'ok');
+        host.start();
+        remote.start();
+        await remote.router.serverOpen;
+        return { host, remote };
+    };
+
+    it('rejects a request over the limit without dropping the connection', async () => {
+        const { host, remote } = await startPair();
+        const [socket] = host.clients.values();
+
+        await expect(remote.router.request('/echo', { file: 'x'.repeat(5000) })).rejects.toMatchObject({ code: 'messageTooLarge' });
+
+        await expect(remote.router.request('/echo', {})).resolves.toBe('ok');
+        expect([...host.clients.values()]).toEqual([socket]);
+    });
+
+    it('answers with an error when the response is over the limit', async () => {
+        const { remote } = await startPair();
+
+        await expect(remote.router.request('/echo', { size: 5000 })).rejects.toMatchObject({ code: 'messageTooLarge' });
+    });
+});
+
 describe('auth hosts - peers that have not logged in', () => {
     const startHost = async (kind: 'ClientHost' | 'ServerHost') => {
         const { port, wss } = await nextServer();

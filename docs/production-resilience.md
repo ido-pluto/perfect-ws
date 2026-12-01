@@ -64,7 +64,7 @@ new ServerHost({
 });
 ```
 
-`maxConnections` counts every socket from the moment it's accepted, including ones still mid-handshake - so a burst of connection attempts (even unauthenticated ones) can't exhaust your process's resources past this ceiling. `maxMessageSize` is enforced at the WebSocket layer before a message is even parsed, protecting against oversized payloads from a hostile or misbehaving peer. See [Authentication](authentication.md#rate-limiting) for `passwordRateLimit` details, including how to key it off a trusted proxy header instead of the raw socket address.
+`maxConnections` counts every socket from the moment it's accepted, including ones still mid-handshake - so a burst of connection attempts (even unauthenticated ones) can't exhaust your process's resources past this ceiling. `maxMessageSize` is enforced at the WebSocket layer before a message is even parsed, protecting against oversized payloads from a hostile or misbehaving peer. The auth classes also refuse to send a message over their own `maxMessageSize`, so set the same value on both sides. See [Authentication](authentication.md#rate-limiting) for `passwordRateLimit` details, including how to key it off a trusted proxy header instead of the raw socket address.
 
 If you customize `passwordRateLimit.maxAttempts`/`windowMs` here, update `passwordFailureDelay` on the connecting `RemoteClient`/`RemoteServer` to match - see [Backing off further after a password rejection](authentication.md#backing-off-further-after-a-password-rejection). The remote side can't learn your configured values on its own, and its default assumes the defaults here.
 

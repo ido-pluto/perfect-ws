@@ -12,6 +12,7 @@ import {
     serverHost,
 } from '../src/index.js';
 import * as browserEntry from '../src/browser.js';
+import { DEFAULT_MAX_MESSAGE_SIZE } from '../src/auth/config.js';
 
 describe('public auth and PureRPC exports', () => {
     it('exports every auth class directly and through the documented role namespaces', () => {
@@ -46,7 +47,7 @@ describe('public auth and PureRPC exports', () => {
         expect(base.router).not.toBeInstanceOf(PerfectWSAdvanced);
         expect(base.router).not.toHaveProperty('transformers');
         expect(advanced.router).toBeInstanceOf(PerfectWSAdvanced);
-        expect(advanced.router.config.maxMessageSize).toBe(Infinity);
+        expect(advanced.router.config.maxMessageSize).toBe(DEFAULT_MAX_MESSAGE_SIZE);
         expect(advanced.router.config.maxPureRPCHandles).toBe(10_000);
         expect(advanced.router.config.autoWrapUnknownClasses).toBe(false);
         base.stop();

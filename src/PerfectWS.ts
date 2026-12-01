@@ -968,8 +968,19 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
     protected releaseRequestResources(_events: NetworkEventListener): void {
     }
 
+    private _serializeOutgoing(data: any) {
+        const message = this.serialize(data);
+        if (message.byteLength > this.config.maxMessageSize) {
+            throw new PerfectWSError(
+                `Message of ${ message.byteLength } bytes exceeds the maxMessageSize limit of ${ this.config.maxMessageSize } bytes`,
+                'messageTooLarge'
+            );
+        }
+        return message;
+    }
+
     private _sendJSON(data: any, server = this._server) {
-        return this._sendData(this.serialize(data), server);
+        return this._sendData(this._serializeOutgoing(data), server);
     }
 
     private _sendData(data: any, server = this._server) {
@@ -1001,7 +1012,7 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
         }
 
         const packetId = typeof data.packetId === 'string' ? data.packetId : randomUUID();
-        const dataWithPacketId = { ...data, packetId, requireAck: requireDelivery || undefined };
+        const message = this._serializeOutgoing({ ...data, packetId, requireAck: requireDelivery || undefined });
 
         let lastError = 'Unknown error';
 
@@ -1096,7 +1107,7 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
                         resolve(false);
                     }, this.config.ackRetryDelays[attempt] ?? this.config.ackTimeout);
 
-                    const sent = this._sendJSON(dataWithPacketId, server);
+                    const sent = this._sendData(message, server);
                     if (sent) {
                         onSent?.();
                     } else {
@@ -1612,7 +1623,7 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
 
                 const failure = {
                     message: errorMessage(serializationError),
-                    code: 'serializeFailed'
+                    code: errorCode(serializationError, 'serializeFailed')
                 };
                 const eventName = data.event?.eventName;
                 const message = data.event?.args?.[0];

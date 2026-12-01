@@ -119,7 +119,7 @@ describe('ACK System Tests', () => {
                 const privateMethods = router as any;
                 const socket = new WebSocketForce(createMockWebSocket() as any);
                 const sendTimes: number[] = [];
-                vi.spyOn(privateMethods, '_sendJSON').mockImplementation(() => {
+                vi.spyOn(privateMethods, '_sendData').mockImplementation(() => {
                     sendTimes.push(Date.now());
                     return true;
                 });

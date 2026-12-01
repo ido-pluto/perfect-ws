@@ -90,6 +90,7 @@ export class ServerHost<Constructor extends typeof PerfectWS = typeof PerfectWS>
         this._options.port ??= DEFAULT_PORT;
         this._options.maxConnections ??= DEFAULT_MAX_CONNECTIONS;
         this._options.maxMessageSize ??= DEFAULT_MAX_MESSAGE_SIZE;
+        server.router.config.maxMessageSize = this._options.maxMessageSize;
 
         this._getRateLimitKey = (typeof _options.passwordRateLimit === 'object' && _options.passwordRateLimit.getClientKey)
             || ((request) => request?.socket?.remoteAddress);

@@ -59,7 +59,7 @@ Each received view owns an exact-size backing buffer. If two sent typed views ov
 
 ### Size limit
 
-Set `maxMessageSize` (bytes) on the router to reject an oversized binary value at send time, with a `messageTooLarge` `PerfectWSError`, instead of framing it and having the peer drop the connection on its own `maxPayload`. Unlimited by default; the auth hosts accept payloads up to 30MB, so match that if you use them:
+A router refuses to send a message larger than `maxMessageSize` (bytes): `request()` rejects with a `messageTooLarge` `PerfectWSError`, instead of the peer dropping the connection on its own `maxPayload`. `PerfectWSAdvanced` also applies it to each binary value. It is unlimited by default; the auth classes set it to 30MB, which is what the hosts accept. For a plain router, match your server:
 
 ```typescript
 remote.router.config.maxMessageSize = 30 * 1024 * 1024;

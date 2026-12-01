@@ -208,6 +208,18 @@ describe('PerfectWS request failure and reconnect paths', () => {
             .rejects.toMatchObject({ code: 'messageTooLarge' });
     });
 
+    it.each([false, true])('rejects a request larger than maxMessageSize before sending it (ACKs: %s)', async (enableAckSystem) => {
+        const raw = testSocket();
+        const { router, setServer } = clientRouter();
+        router.config.syncRequestsWhenServerOpen = false;
+        router.config.enableAckSystem = enableAckSystem;
+        router.config.maxMessageSize = 100;
+        setServer(raw.socket);
+
+        await expect(router.request('too-big', { file: 'x'.repeat(500) })).rejects.toMatchObject({ code: 'messageTooLarge' });
+        expect(raw.socket.send).not.toHaveBeenCalled();
+    });
+
     it('rejects at the active-request cap', async () => {
         const { router } = clientRouter();
         router.config.maxActiveRequests = 0;
