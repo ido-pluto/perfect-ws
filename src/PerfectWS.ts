@@ -218,6 +218,7 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
     private _pendingAborts = new Map<string, { clientId: string; requestId: string; timestamp: number; }>();
     private _addMiddlewareForNewRequests: WSListenCallback[] = [];
     private _pendingAcks: Map<string, { resolve: () => void, reject: (reason: string) => void; server?: WebSocketForce<WSLike>; }> = new Map();
+    private _ackSlotWaiters = new Set<() => void>();
     private _processedPackets: Map<string, number> = new Map();
     private _processedPacketsByClient = new Map<string, Map<string, number>>();
     private _processedPacketsByClientCount = 0;
@@ -997,6 +998,12 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
         }
     }
 
+    private _hasFreeAckSlot(server: WebSocketForce<WSLike>) {
+        const serverPendingAcks = [...this._pendingAcks.values()].filter(pending => pending.server === server).length;
+        return serverPendingAcks < Math.max(1, this.config.maxPendingAcks)
+            && this._pendingAcks.size < Math.max(1, this.config.maxTotalPendingAcks);
+    }
+
     private async _sendWithAck(data: any, server = this._server, allowPackageLoss = false, onSent?: () => void, abortSignal?: AbortSignal, requireDelivery = false, onDelivered?: () => void): Promise<boolean> {
         if (data.method === '___ack') {
             return this._sendJSON(data, server);
@@ -1030,24 +1037,9 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
 
             let failedToSend = false;
             try {
-                const serverPendingAcks = [...this._pendingAcks.values()]
-                    .filter(pending => pending.server === server).length;
-                if (serverPendingAcks >= Math.max(0, this.config.maxPendingAcks)) {
-                    lastError = 'Too many pending ACKs';
-                    server.forceClose(1013, 'Pending ACK capacity reached');
-                    return false;
-                }
-                if (this._pendingAcks.size >= Math.max(0, this.config.maxTotalPendingAcks)) {
-                    const counts = new Map<WebSocketForce<WSLike>, number>();
-                    for (const pending of this._pendingAcks.values()) {
-                        if (pending.server) counts.set(pending.server, (counts.get(pending.server) ?? 0) + 1);
-                    }
-                    const saturated = [...counts].sort((left, right) => right[1] - left[1])[0]?.[0];
-                    saturated?.forceClose(1013, 'Global pending ACK capacity reached');
-                    if (this._pendingAcks.size >= Math.max(0, this.config.maxTotalPendingAcks)) {
-                        lastError = 'Too many total pending ACKs';
-                        return false;
-                    }
+                while (!this._hasFreeAckSlot(server)) {
+                    if (server.readyState !== WebSocketForce.OPEN || abortSignal?.aborted) return false;
+                    await new Promise<void>(resolve => this._ackSlotWaiters.add(resolve));
                 }
                 const ackReceived = await new Promise<boolean>((resolve, reject) => {
                     let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -1059,6 +1051,8 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
                             timeoutId = null;
                         }
                         this._pendingAcks.delete(packetId);
+                        for (const wake of this._ackSlotWaiters) wake();
+                        this._ackSlotWaiters.clear();
                         server.removeEventListener('close', onServerClose);
                         abortSignal?.removeEventListener('abort', onAbort);
                     };

@@ -951,21 +951,92 @@ describe('PerfectWS ACK and packet handling paths', () => {
         expect(close).toHaveBeenCalledWith(1013, 'ACK deduplication capacity reached');
     });
 
-    it('enforces router-wide ACK and dedupe-client capacity', async () => {
+    describe('ACK slots', () => {
+        const ackingRouter = (limits: Record<string, number>) => {
+            const router = (PerfectWS as any)._newInstance();
+            Object.assign(router.config, { enableAckSystem: true, ackTimeout: 60_000, ackRetryDelays: [], ...limits });
+            return router;
+        };
+        const acknowledge = (router: any, socket: WebSocketForce, packetId: string) =>
+            router._onServerResponse({ method: '___ack', data: { ackFor: packetId } }, socket);
+
+        it('queues sends beyond maxPendingAcks until an ACK frees a slot', async () => {
+            const router = ackingRouter({ maxPendingAcks: 2 });
+            const raw = testSocket();
+            const socket = new WebSocketForce(raw.socket);
+            const close = vi.spyOn(socket, 'forceClose');
+
+            const sends = ['a', 'b', 'c'].map(id => router._sendWithAck({ requestId: id, packetId: id }, socket));
+            await vi.waitFor(() => expect(raw.socket.send).toHaveBeenCalledTimes(2));
+
+            acknowledge(router, socket, 'a');
+            await vi.waitFor(() => expect(raw.socket.send).toHaveBeenCalledTimes(3));
+            acknowledge(router, socket, 'b');
+            acknowledge(router, socket, 'c');
+
+            await expect(Promise.all(sends)).resolves.toEqual([true, true, true]);
+            expect(close).not.toHaveBeenCalled();
+        });
+
+        it('shares maxTotalPendingAcks between sockets', async () => {
+            const router = ackingRouter({ maxTotalPendingAcks: 1 });
+            const first = testSocket();
+            const second = testSocket();
+            const firstSocket = new WebSocketForce(first.socket);
+            const secondSocket = new WebSocketForce(second.socket);
+
+            const firstSend = router._sendWithAck({ requestId: 'a', packetId: 'a' }, firstSocket);
+            const secondSend = router._sendWithAck({ requestId: 'b', packetId: 'b' }, secondSocket);
+            await vi.waitFor(() => expect(first.socket.send).toHaveBeenCalledOnce());
+            expect(second.socket.send).not.toHaveBeenCalled();
+
+            acknowledge(router, firstSocket, 'a');
+            await vi.waitFor(() => expect(second.socket.send).toHaveBeenCalledOnce());
+            acknowledge(router, secondSocket, 'b');
+
+            await expect(Promise.all([firstSend, secondSend])).resolves.toEqual([true, true]);
+        });
+
+        it('stops waiting for a slot when the socket closes', async () => {
+            const router = ackingRouter({ maxPendingAcks: 1 });
+            const raw = testSocket();
+            const socket = new WebSocketForce(raw.socket);
+
+            const sends = ['a', 'b'].map(id => router._sendWithAck({ requestId: id, packetId: id }, socket));
+            await vi.waitFor(() => expect(raw.socket.send).toHaveBeenCalledOnce());
+            (raw.socket as any).readyState = WebSocketForce.CLOSED;
+            raw.emit('close', { code: 1006 });
+
+            await expect(Promise.all(sends)).resolves.toEqual([false, false]);
+            expect(raw.socket.send).toHaveBeenCalledOnce();
+        });
+
+        it('stops waiting for a slot when the send is aborted', async () => {
+            const router = ackingRouter({ maxPendingAcks: 1 });
+            const raw = testSocket();
+            const socket = new WebSocketForce(raw.socket);
+            const controller = new AbortController();
+
+            const first = router._sendWithAck({ requestId: 'a', packetId: 'a' }, socket);
+            const aborted = router._sendWithAck({ requestId: 'b', packetId: 'b' }, socket, false, undefined, controller.signal);
+            controller.abort();
+            acknowledge(router, socket, 'a');
+            const third = router._sendWithAck({ requestId: 'c', packetId: 'c' }, socket);
+
+            await expect(aborted).resolves.toBe(false);
+            acknowledge(router, socket, 'c');
+            await expect(Promise.all([first, third])).resolves.toEqual([true, true]);
+            expect(raw.socket.send).toHaveBeenCalledTimes(2);
+        });
+    });
+
+    it('enforces dedupe-client capacity', async () => {
         const router = (PerfectWS as any)._newInstance();
         router.config.enableAckSystem = true;
-        router.config.maxPendingAcks = 10;
-        router.config.maxTotalPendingAcks = 1;
         router.config.maxProcessedPackets = 10;
         router.config.maxProcessedPacketClients = 1;
-        const first = new WebSocketForce(testSocket().socket);
         const second = new WebSocketForce(testSocket().socket);
-        const firstClose = vi.spyOn(first, 'forceClose');
         const secondClose = vi.spyOn(second, 'forceClose');
-        router._pendingAcks.set('occupied', { server: first, resolve: vi.fn(), reject: vi.fn() });
-
-        await expect(router._sendWithAck({ requestId: 'blocked' }, second)).resolves.toBe(false);
-        expect(firstClose).toHaveBeenCalledWith(1013, 'Global pending ACK capacity reached');
 
         router._processedPacketsByClient.set('first-client', new Map([['first-packet', Date.now()]]));
         expect(router._acceptPacket('second-packet', 'request', second, 'second-client')).toBe(false);
@@ -1630,8 +1701,7 @@ describe('PerfectWS server delivery and cleanup paths', () => {
         expect(router._activeResponses.has('live')).toBe(true);
         expect((events as any)._anyListeners.length).toBeGreaterThan(0);
         const emit = vi.spyOn(events, 'emit');
-        router.config.enableAckSystem = true;
-        router.config.maxPendingAcks = 0;
+        vi.spyOn(router as any, '_sendWithAck').mockResolvedValue(false);
         events.emit('application-event', { value: 1 });
         await vi.waitFor(() => {
             expect(emit).toHaveBeenCalledWith('___request.sendFailed', expect.objectContaining({ eventName: 'application-event' }));

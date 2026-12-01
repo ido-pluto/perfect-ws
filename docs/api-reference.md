@@ -285,10 +285,10 @@ The ACK system ensures reliable message delivery by requiring acknowledgment for
 - Keep it longer than the largest ACK retry/reconnect window used by your deployment
 
 **`maxPendingAcks`** (default: 100)
-- Per-socket hard limit enforced before a new acknowledgment wait is created.
+- Most messages one socket may have waiting for an ACK. Further sends wait for a free slot instead of closing the connection.
 
 **`maxTotalPendingAcks`** (default: 1000)
-- Router-wide ceiling for acknowledgment waits across all attached sockets.
+- The same limit across all attached sockets.
 
 **`maxPendingAcksKept`** (default: 50)
 - Fallback cleanup target for stale state detected by the periodic safety scan.

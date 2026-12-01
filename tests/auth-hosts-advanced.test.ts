@@ -765,6 +765,29 @@ describe('auth hosts - oversized messages', () => {
     });
 });
 
+describe('auth hosts - request bursts', () => {
+    it('keeps the connection when more requests are sent at once than ACK slots exist', async () => {
+        const { port, wss } = await nextServer();
+        const host = new ClientHost({ password: 'x', wsServer: wss });
+        const remote = new RemoteServer({ password: 'x' });
+        cleanupCallbacks.add(() => { remote.stop(); host.stop(); });
+        host.router.config.enableAckSystem = true;
+        remote.router.config.enableAckSystem = true;
+        host.router.config.maxPendingAcks = 10;
+        remote.router.on('/ping', () => 'pong');
+        host.start();
+        await remote.attachClient(`ws://localhost:${port}`);
+        await host.router.serverOpen;
+        const closed = vi.fn();
+        [...remote.clients.values()][0].addEventListener('close', closed);
+
+        const results = await Promise.all(Array.from({ length: 60 }, () => host.router.request('/ping', {}, { timeout: 10_000 })));
+
+        expect(results).toEqual(Array(60).fill('pong'));
+        expect(closed).not.toHaveBeenCalled();
+    }, 15000);
+});
+
 describe('auth hosts - peers that have not logged in', () => {
     const startHost = async (kind: 'ClientHost' | 'ServerHost') => {
         const { port, wss } = await nextServer();
