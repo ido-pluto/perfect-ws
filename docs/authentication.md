@@ -88,7 +88,7 @@ If validation fails, the connection is closed before application handlers run: c
 
 ## Rate limiting
 
-`ServerHost`/`ClientHost` throttle repeated failed password attempts per connecting key (by default, `request.socket.remoteAddress` - override via `getClientKey` to read a trusted proxy header like `CF-Connecting-IP` instead):
+`ServerHost`/`ClientHost` throttle repeated password attempts per connecting key (by default, `request.socket.remoteAddress` - override via `getClientKey` to read a trusted proxy header like `CF-Connecting-IP` instead). An attempt counts when it starts, and a successful login clears the count:
 
 ```typescript
 new ServerHost({

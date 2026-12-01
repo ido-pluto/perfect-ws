@@ -168,8 +168,8 @@ export class ServerHost<Constructor extends typeof PerfectWS = typeof PerfectWS>
             return;
         }
 
+        if (rateLimitKey) this._passwordLimiter?.recordAttempt(rateLimitKey);
         if (!await this._passwordValidation(forceWS, router, request)) {
-            if (rateLimitKey) this._passwordLimiter?.recordFailure(rateLimitKey);
             return;
         }
         if (rateLimitKey) this._passwordLimiter?.reset(rateLimitKey);

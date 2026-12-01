@@ -712,6 +712,29 @@ describe('auth hosts - clients that never return', () => {
     });
 });
 
+describe('auth hosts - password attempts', () => {
+    it.each([
+        ['ClientHost', ClientHost, '___ch_password'],
+        ['ServerHost', ServerHost, '___sh_password'],
+    ] as const)('%s counts slow attempts that are still waiting for an answer', async (_name, Host, passwordRoute) => {
+        const { port, wss } = await nextServer();
+        const checked = vi.fn(() => false);
+        const host = new Host({ password: checked, wsServer: wss, passwordRateLimit: { maxAttempts: 3, windowMs: 60_000 } });
+        cleanupCallbacks.add(() => host.stop());
+        host.start();
+
+        for (let attempt = 0; attempt < 20; attempt++) {
+            const guesser = PerfectWS.server();
+            cleanupCallbacks.add(guesser.unregister);
+            guesser.router.on(passwordRoute, async () => { await sleep(300); return 'guess'; });
+            guesser.attachClient(connectRaw(port) as any);
+        }
+        await sleep(1000);
+
+        expect(checked).toHaveBeenCalledTimes(3);
+    });
+});
+
 describe('auth hosts - peers that have not logged in', () => {
     const startHost = async (kind: 'ClientHost' | 'ServerHost') => {
         const { port, wss } = await nextServer();

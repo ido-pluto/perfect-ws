@@ -217,13 +217,14 @@ describe('ServerHost remaining failure paths', () => {
         });
         cleanups.push(() => configured.stop());
         expect((configured as any)._getRateLimitKey()).toBe('custom');
-        const recordFailure = vi.spyOn((configured as any)._passwordLimiter, 'recordFailure');
+        const recordAttempt = vi.spyOn((configured as any)._passwordLimiter, 'recordAttempt');
         const reset = vi.spyOn((configured as any)._passwordLimiter, 'reset');
         vi.spyOn(configured as any, '_passwordValidation').mockResolvedValueOnce(false).mockResolvedValueOnce(true);
         vi.spyOn(configured as any, '_getClientId').mockResolvedValue(null);
         await (configured as any)._onConnection(rawSocket().ws);
         await (configured as any)._onConnection(rawSocket().ws);
-        expect(recordFailure).toHaveBeenCalledWith('custom');
+        expect(recordAttempt).toHaveBeenCalledTimes(2);
+        expect(recordAttempt).toHaveBeenCalledWith('custom');
         expect(reset).toHaveBeenCalledWith('custom');
 
         const host = new ServerHost({

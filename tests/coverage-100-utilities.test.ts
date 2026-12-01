@@ -125,17 +125,17 @@ describe('remaining small utility paths', () => {
         const limiter = new PasswordRateLimiter(2, 100, 1);
 
         expect(limiter.isBlocked('missing')).toBe(false);
-        limiter.recordFailure('a');
+        limiter.recordAttempt('a');
         (limiter as any)._startSweepIfNeeded();
-        limiter.recordFailure('a');
+        limiter.recordAttempt('a');
         expect(limiter.isBlocked('a')).toBe(true);
 
-        limiter.recordFailure('b');
+        limiter.recordAttempt('b');
         expect((limiter as any)._attempts.has('a')).toBe(false);
         vi.setSystemTime(1_101);
         expect(limiter.isBlocked('b')).toBe(false);
 
-        limiter.recordFailure('c');
+        limiter.recordAttempt('c');
         vi.setSystemTime(1_202);
         (limiter as any)._sweep();
         expect((limiter as any)._attempts.size).toBe(0);

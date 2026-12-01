@@ -1,4 +1,4 @@
-/** Tracks failed password attempts per key (e.g. remote IP) to throttle brute-force guessing. */
+/** Counts password attempts per key (e.g. remote IP) to throttle brute-force guessing. A successful login clears its key. */
 export class PasswordRateLimiter {
     private _attempts: Map<string, { count: number; resetAt: number; }> = new Map();
     private _sweepTimer?: ReturnType<typeof setInterval>;
@@ -47,7 +47,7 @@ export class PasswordRateLimiter {
         return entry.count >= this._maxAttempts;
     }
 
-    public recordFailure(key: string): void {
+    public recordAttempt(key: string): void {
         const now = Date.now();
         const entry = this._attempts.get(key);
 
