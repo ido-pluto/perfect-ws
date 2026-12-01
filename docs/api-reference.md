@@ -239,7 +239,7 @@ Configure behavior via `router.config` (e.g. `host.router.config.pingIntervalMs 
 
 **`syncRequestsWhenServerOpen`** (default: true)
 - Whether to sync requests when the server is opened (cancel requests that does not exist on both sides)
-- If false, the server will not sync requests when the server is opened (you can call `syncRequests` method manually to sync requests)
+- If false, the server will not sync requests when the server is opened (you can call `syncRequests` method manually to sync requests). Without it, a request the peer lost across a reconnect stays pending until its timeout
 - See [Reconnection & Streaming](reconnection-and-streaming.md) for what this sync actually does
 
 **`abortUnknownResponses`** (default: true)

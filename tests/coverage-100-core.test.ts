@@ -663,31 +663,7 @@ describe('PerfectWS request failure and reconnect paths', () => {
         await expect(router.request('retry-connected', null, { events, requestId: 'retry-connected' })).resolves.toBe('connected');
     });
 
-    it('replays a resumed request that the replacement server does not know', async () => {
-        const first = testSocket();
-        const second = testSocket();
-        const { router, setServer } = clientRouter();
-        router.config.syncRequestsWhenServerOpen = false;
-        setServer(first.socket);
-        const send = vi.spyOn(router as any, '_sendWithAck').mockImplementation(async (...args: any[]) => {
-            args[3]?.();
-            return true;
-        });
-        vi.spyOn(router as any, 'hasRequest').mockResolvedValue(false);
-
-        const pending = router.request('lost', null, { requestId: 'lost' });
-        await vi.waitFor(() => expect((router as any)._activeRequests.get('lost')?.hasSent).toBe(true));
-        (router as any)._activeRequests.get('lost').deliveryConfirmed = false;
-        (first.socket as any).readyState = WebSocketForce.CLOSED;
-        first.emit('close', { code: 1006 });
-        setServer(second.socket);
-
-        await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-        (router as any)._activeRequests.get('lost').callback('replayed', null, true);
-        await expect(pending).resolves.toBe('replayed');
-    });
-
-    it('rejects a confirmed request that the replacement server no longer knows', async () => {
+    it('keeps a sent request pending until the replacement server answers', async () => {
         const first = testSocket();
         const second = testSocket();
         const { router, setServer } = clientRouter();
@@ -697,20 +673,23 @@ describe('PerfectWS request failure and reconnect paths', () => {
             args[3]?.();
             return true;
         });
-        vi.spyOn(router as any, 'hasRequest').mockResolvedValue(false);
+        const events = new NetworkEventListener();
+        const resumed = vi.fn();
+        events.on('___request.connected', resumed);
 
-        const pending = router.request('confirmed-lost', null, { requestId: 'confirmed-lost' });
-        await vi.waitFor(() => expect((router as any)._activeRequests.get('confirmed-lost')?.deliveryConfirmed).toBe(true));
+        const pending = router.request('resumed', null, { requestId: 'resumed', events });
+        await vi.waitFor(() => expect((router as any)._activeRequests.get('resumed')?.hasSent).toBe(true));
         (first.socket as any).readyState = WebSocketForce.CLOSED;
         first.emit('close', { code: 1006 });
         setServer(second.socket);
+        await vi.waitFor(() => expect(resumed).toHaveBeenCalledOnce());
 
-        await expect(pending).rejects.toMatchObject({ code: 'unknownRequest' });
+        (router as any)._activeRequests.get('resumed').callback('answered', null, true);
+        await expect(pending).resolves.toBe('answered');
     });
 
-    it('rejects deterministically when the reconnect status check fails', async () => {
+    it('does not resume a request that finished while waiting for the replacement server', async () => {
         const first = testSocket();
-        const second = testSocket();
         const { router, setServer } = clientRouter();
         router.config.syncRequestsWhenServerOpen = false;
         setServer(first.socket);
@@ -718,39 +697,37 @@ describe('PerfectWS request failure and reconnect paths', () => {
             args[3]?.();
             return true;
         });
-        vi.spyOn(router as any, 'hasRequest').mockRejectedValue(new Error('status unavailable'));
+        const events = new NetworkEventListener();
+        const resumed = vi.fn();
+        events.on('___request.connected', resumed);
 
-        const pending = router.request('status-failure', null, { requestId: 'status-failure' });
-        await vi.waitFor(() => expect((router as any)._activeRequests.get('status-failure')?.hasSent).toBe(true));
-        (first.socket as any).readyState = WebSocketForce.CLOSED;
-        first.emit('close', { code: 1006 });
-        setServer(second.socket);
-
-        await expect(pending).rejects.toMatchObject({ code: 'reconnectFailed' });
-    });
-
-    it('does not reconnect a request that finishes during the status check', async () => {
-        const first = testSocket();
-        const second = testSocket();
-        const { router, setServer } = clientRouter();
-        router.config.syncRequestsWhenServerOpen = false;
-        setServer(first.socket);
-        vi.spyOn(router as any, '_sendWithAck').mockImplementation(async (...args: any[]) => {
-            args[3]?.();
-            return true;
-        });
-        vi.spyOn(router as any, 'hasRequest').mockImplementation(async (requestId: string) => {
-            (router as any)._activeRequests.get(requestId).callback('finished', null, true);
-            return true;
-        });
-
-        const pending = router.request('finishing', null, { requestId: 'finishing' });
+        const pending = router.request('finishing', null, { requestId: 'finishing', events });
         await vi.waitFor(() => expect((router as any)._activeRequests.get('finishing')?.hasSent).toBe(true));
         (first.socket as any).readyState = WebSocketForce.CLOSED;
         first.emit('close', { code: 1006 });
-        setServer(second.socket);
+        (router as any)._activeRequests.get('finishing').callback('finished', null, true);
+        setServer(testSocket().socket);
 
         await expect(pending).resolves.toBe('finished');
+        expect(resumed).not.toHaveBeenCalled();
+    });
+
+    it('rejects a sent request when no server returns within the reconnect timeout', async () => {
+        const first = testSocket();
+        const { router, setServer } = clientRouter();
+        router.config.reconnectTimeout = 20;
+        setServer(first.socket);
+        vi.spyOn(router as any, '_sendWithAck').mockImplementation(async (...args: any[]) => {
+            args[3]?.();
+            return true;
+        });
+
+        const pending = router.request('abandoned', null, { requestId: 'abandoned' });
+        await vi.waitFor(() => expect((router as any)._activeRequests.get('abandoned')?.hasSent).toBe(true));
+        (first.socket as any).readyState = WebSocketForce.CLOSED;
+        first.emit('close', { code: 1006 });
+
+        await expect(pending).rejects.toMatchObject({ code: 'reconnectFailed' });
     });
 });
 

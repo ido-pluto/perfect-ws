@@ -865,42 +865,17 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
 
             try {
                 await waitForServer(false);
-                if (activeRequest.finished) {
-                    return;
-                }
-
-                const checkedServer = this._server!;
-                const isKnown = await this.hasRequest(requestId).catch(error => {
-                    if (checkedServer.readyState === WebSocketForce.OPEN) throw error;
-                    return false;
-                });
-
-                if (checkedServer.readyState !== WebSocketForce.OPEN) {
-                    activeRequest.server = checkedServer;
-                    return retryOnClose!();
-                }
-
-                if (isKnown) {
-                    if (activeRequest.finished) {
-                        return;
-                    }
-
-                    activeRequest.server = this._server!;
-                    events.emit('___request.connected', { ws: activeRequest.server });
-                    this._server!.addEventListener('close', retryOnClose!);
-                } else if (!activeRequest.deliveryConfirmed) {
-                    activeRequest.server = this._server!;
-                    events.emit('___request.connected', { ws: activeRequest.server });
-                    await sendRequestRetry(initialContent);
-                    if (!activeRequest.finished && !released) {
-                        activeRequest.server?.addEventListener('close', retryOnClose!);
-                    }
-                } else {
-                    activeRequest.callback(null, { message: 'Unknown request', code: 'unknownRequest' }, true);
-                }
-            } catch (error) {
-                activeRequest.callback(null, { message: 'Failed to check request status', code: 'reconnectFailed' }, true);
+            } catch {
+                activeRequest.callback(null, { message: 'Server did not reconnect in time', code: 'reconnectFailed' }, true);
+                return;
             }
+
+            if (activeRequest.finished) return;
+
+            // The reconnect sync has already replayed or released every request the peer lost.
+            activeRequest.server = this._server!;
+            events.emit('___request.connected', { ws: activeRequest.server });
+            activeRequest.server.addEventListener('close', retryOnClose!);
         };
 
         // Sending and durable cleanup may legitimately wait for a reconnect long after
