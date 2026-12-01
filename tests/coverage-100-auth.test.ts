@@ -192,6 +192,23 @@ describe('ClientHost remaining failure paths', () => {
         expect(host.serverId).toBeUndefined();
     });
 
+    it('rejects a server with another id while one is connected', async () => {
+        const host = new ClientHost({ debugging: true, logAuthFlow: true });
+        cleanups.push(() => host.stop());
+        vi.spyOn(host as any, '_passwordValidation').mockResolvedValue(true);
+        vi.spyOn(host as any, '_getServerId').mockResolvedValue('second');
+        (host as any)._lastSocket = new WebSocketForce(rawSocket().ws);
+        (host as any)._lastServerId = 'first';
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        const open = rawSocket();
+
+        await (host as any)._onConnection(open.ws);
+
+        expect(open.ws.close).toHaveBeenCalledWith(3000, 'Another server is already connected');
+        expect(log).toHaveBeenCalledWith('[PerfectWS::ClientHost] Server rejected - first is already connected (second)');
+        expect(host.serverId).toBe('first');
+    });
+
     it('closes a server that never reports ready', async () => {
         const host = new ClientHost({ debugging: true, logAuthFlow: true });
         host.REQUEST_TIME_OUT = 10;

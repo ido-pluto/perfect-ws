@@ -765,6 +765,34 @@ describe('auth hosts - oversized messages', () => {
     });
 });
 
+describe('auth hosts - a second server on one ClientHost', () => {
+    it('keeps serving the first server and takes the second one when the first leaves', async () => {
+        const { port, wss } = await nextServer();
+        const host = new ClientHost({ password: 'x', wsServer: wss });
+        const first = new RemoteServer({ password: 'x', id: 'first', delayBeforeReconnect: 50 });
+        const second = new RemoteServer({ password: 'x', id: 'second', delayBeforeReconnect: 50 });
+        cleanupCallbacks.add(() => { first.stop(); second.stop(); host.stop(); });
+        first.router.on('/who', () => 'first');
+        second.router.on('/who', () => 'second');
+        host.start();
+        await first.attachClient(`ws://localhost:${port}`);
+        await host.router.serverOpen;
+        const firstConnectionClosed = vi.fn();
+        [...first.clients.values()][0].addEventListener('close', firstConnectionClosed);
+
+        await second.attachClient(`ws://localhost:${port}`);
+        await sleep(300);
+        expect(firstConnectionClosed).not.toHaveBeenCalled();
+        expect(host.serverId).toBe('first');
+        await expect(host.router.request('/who')).resolves.toBe('first');
+
+        first.stop();
+        await waitFor(() => host.serverId === 'second', 3000);
+        await host.router.serverOpen;
+        await expect(host.router.request('/who')).resolves.toBe('second');
+    });
+});
+
 describe('auth hosts - request bursts', () => {
     it('keeps the connection when more requests are sent at once than ACK slots exist', async () => {
         const { port, wss } = await nextServer();

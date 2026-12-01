@@ -174,7 +174,12 @@ export class ClientHost<Constructor extends typeof PerfectWS = typeof PerfectWS>
             return;
         }
 
-        if (this._lastServerId === serverId && this._lastSocket?.readyState == WebSocketForce.OPEN) {
+        if (this._lastSocket?.readyState == WebSocketForce.OPEN) {
+            if (this._lastServerId !== serverId) {
+                if (this._options.logAuthFlow) console.log(`[PerfectWS::ClientHost] Server rejected - ${ this._lastServerId } is already connected (${ serverId })`);
+                forceWS.close(3000, "Another server is already connected");
+                return;
+            }
             await this._lastSocket.once('close');
         }
 

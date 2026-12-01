@@ -197,6 +197,8 @@ const remote = new RemoteClient({
 
 If the old socket is already closed (just not yet cleaned up), the host closes it immediately instead of waiting, so a genuinely dead connection never blocks a reconnect.
 
+A `ClientHost` serves one server at a time. A server with a different id is rejected while another is connected, and keeps retrying, so it works as a standby that takes over when the first one leaves.
+
 ## Auto-reconnect and backoff
 
 `RemoteClient`/`RemoteServer` auto-reconnect when given a `url` (an already-open `WebSocket`/`WSLike` instance disables auto-reconnect - there's nothing to redial). On each drop, they wait `delayBeforeReconnect` (default 3s) before retrying, to avoid hammering a server that's down:
