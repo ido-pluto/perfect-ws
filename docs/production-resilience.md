@@ -15,7 +15,7 @@ router.config.ackRetryDelays = [1000, 3000, 5000]; // more retries before giving
 
 Turn it off (`enableAckSystem: false`) only if you're on a transport that already guarantees delivery at a layer you trust more than this one, or when debugging (`debugging: true` disables it automatically, along with the ping loop, so a paused debugger doesn't trip false timeouts).
 
-Received packet IDs are retained for `processedPacketsRetention` (default 60s) to suppress transport retries. Per-client and router-wide packet limits bound memory; PerfectWS closes the responsible socket instead of silently evicting a still-retryable ID. Live callback and PureRPC operation IDs remain deduplicated until their response is acknowledged, even beyond this transport horizon. Application handlers should still be idempotent across process restarts, where in-memory operation history is unavailable.
+Received packet IDs are retained for `processedPacketsRetention` (default 60s) to suppress transport retries. Per-client and router-wide packet limits bound memory; when a limit is reached the oldest ID is dropped, so a transport retry of that old ID would be processed again. Live callback and PureRPC operation IDs remain deduplicated until their response is acknowledged, even beyond this transport horizon. Application handlers should still be idempotent across process restarts, where in-memory operation history is unavailable.
 
 ## Ping / liveness
 

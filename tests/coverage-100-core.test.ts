@@ -915,7 +915,21 @@ describe('PerfectWS ACK and packet handling paths', () => {
         expect(error).toHaveBeenCalled();
     });
 
-    it('closes instead of evicting an unexpired packet id at capacity', () => {
+    it('evicts the oldest packet id instead of closing when a client is at capacity', () => {
+        const router = (PerfectWS as any)._newInstance();
+        router.config.maxProcessedPackets = 2;
+        const socket = new WebSocketForce(testSocket().socket);
+        const close = vi.spyOn(socket, 'forceClose');
+
+        for (const packetId of ['first', 'second', 'third']) {
+            expect(router._acceptPacket(packetId, 'request', socket)).toBe(true);
+        }
+
+        expect([...router._processedPackets.keys()]).toEqual(['second', 'third']);
+        expect(close).not.toHaveBeenCalled();
+    });
+
+    it('closes only when there is no packet id left to evict', () => {
         const router = (PerfectWS as any)._newInstance();
         router.config.maxProcessedPackets = 0;
         const socket = new WebSocketForce(testSocket().socket);
@@ -948,17 +962,21 @@ describe('PerfectWS ACK and packet handling paths', () => {
 
     it('globally bounds ACK deduplication state across client identities', () => {
         const router = (PerfectWS as any)._newInstance();
-        router.config.maxProcessedPackets = 1;
-        router.config.maxTotalProcessedPackets = 1;
+        router.config.maxTotalProcessedPackets = 2;
         const first = new WebSocketForce(testSocket().socket);
         const second = new WebSocketForce(testSocket().socket);
+        const closeFirst = vi.spyOn(first, 'forceClose');
         const closeSecond = vi.spyOn(second, 'forceClose');
 
         expect(router._acceptPacket('first', 'request-a', first, 'client-a')).toBe(true);
-        expect(router._acceptPacket('second', 'request-b', second, 'client-b')).toBe(false);
-        expect(router._processedPacketsByClient.get('client-a').size).toBe(1);
+        expect(router._acceptPacket('second', 'request-a', first, 'client-a')).toBe(true);
+        expect(router._acceptPacket('third', 'request-a', first, 'client-a')).toBe(true);
+        expect([...router._processedPacketsByClient.get('client-a').keys()]).toEqual(['second', 'third']);
+        expect(closeFirst).not.toHaveBeenCalled();
+
+        expect(router._acceptPacket('other', 'request-b', second, 'client-b')).toBe(false);
         expect(router._processedPacketsByClient.has('client-b')).toBe(false);
-        expect(closeSecond).toHaveBeenCalledWith(1013, 'Global ACK deduplication capacity reached');
+        expect(closeSecond).toHaveBeenCalledWith(1013, 'ACK deduplication capacity reached');
     });
 
     it('logs ACK, duplicate, throwing event, and reconnect request paths on the server', async () => {

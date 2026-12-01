@@ -274,7 +274,7 @@ The ACK system ensures reliable message delivery by requiring acknowledgment for
 
 **`maxProcessedPackets`** (default: 1000)
 - Maximum processed packet IDs retained for one client identity
-- If unexpired entries reach this capacity, that socket is closed instead of evicting a still-retryable ID
+- When full, the oldest ID is dropped. A retry of a dropped ID would be processed again, so keep this above the number of messages a peer sends within `processedPacketsRetention`
 
 **`maxTotalProcessedPackets`** (default: 10000) and **`maxProcessedPacketClients`** (default: 1000)
 - Router-wide ceilings for retained packet IDs and client-identity buckets

@@ -657,6 +657,38 @@ describe('auth hosts - requests in flight during a reconnect', () => {
     }, 15000);
 });
 
+describe('auth hosts - busy streams', () => {
+    it('keeps the connection while more messages arrive than the packet history holds', async () => {
+        const { port, wss } = await nextServer();
+        const host = new ClientHost({ password: 'x', wsServer: wss });
+        const remote = new RemoteServer({ password: 'x' });
+        cleanupCallbacks.add(() => { remote.stop(); host.stop(); });
+        host.router.config.enableAckSystem = true;
+        remote.router.config.enableAckSystem = true;
+        host.router.config.maxProcessedPackets = 20;
+        remote.router.on('/stream', async (_data, { send }) => {
+            for (let update = 1; update <= 100; update++) await send({ update }, false);
+            return 'finished';
+        });
+        host.start();
+        await remote.attachClient(`ws://localhost:${port}`);
+        await host.router.serverOpen;
+        const [socket] = remote.clients.values();
+        const closed = vi.fn();
+        socket.addEventListener('close', closed);
+
+        const updates: number[] = [];
+        const result = await host.router.request('/stream', {}, {
+            timeout: 10_000,
+            callback: data => { if (data?.update) updates.push(data.update); },
+        });
+
+        expect(result).toBe('finished');
+        expect(updates).toHaveLength(100);
+        expect(closed).not.toHaveBeenCalled();
+    }, 15000);
+});
+
 describe('auth hosts - peers that have not logged in', () => {
     const startHost = async (kind: 'ClientHost' | 'ServerHost') => {
         const { port, wss } = await nextServer();

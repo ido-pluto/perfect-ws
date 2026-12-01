@@ -1150,19 +1150,22 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
             return false;
         }
 
-        if (processedPackets.size >= Math.max(0, this.config.maxProcessedPackets)) {
-            socket.forceClose(1013, 'ACK deduplication capacity reached');
-            return false;
-        }
         if (clientId !== undefined && !this._processedPacketsByClient.has(clientId)
             && this._processedPacketsByClient.size >= Math.max(0, this.config.maxProcessedPacketClients)) {
             socket.forceClose(1013, 'ACK deduplication client capacity reached');
             return false;
         }
+
         const processedPacketCount = this._processedPackets.size + this._processedPacketsByClientCount;
-        if (processedPacketCount >= Math.max(0, this.config.maxTotalProcessedPackets)) {
-            socket.forceClose(1013, 'Global ACK deduplication capacity reached');
-            return false;
+        if (processedPackets.size >= Math.max(0, this.config.maxProcessedPackets)
+            || processedPacketCount >= Math.max(0, this.config.maxTotalProcessedPackets)) {
+            const oldest = processedPackets.keys().next();
+            if (oldest.done) {
+                socket.forceClose(1013, 'ACK deduplication capacity reached');
+                return false;
+            }
+            processedPackets.delete(oldest.value);
+            if (clientId !== undefined) this._processedPacketsByClientCount--;
         }
 
         if (clientId !== undefined && !this._processedPacketsByClient.has(clientId)) {
