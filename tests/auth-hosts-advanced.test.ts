@@ -620,6 +620,47 @@ describe('auth hosts - requests in flight during a reconnect', () => {
         await expect(result).resolves.toBe('finished');
         expect(job).toHaveBeenCalledOnce();
     }, 15000);
+
+    it('keeps its request when the connection drops again during the status check', async () => {
+        const { port, wss } = await nextServer();
+        const host = new ClientHost({ debugging: true, password: 'x', wsServer: wss });
+        const remote = new RemoteServer({ debugging: true, password: 'x', delayBeforeReconnect: 50 });
+        cleanupCallbacks.add(() => { remote.stop(); host.stop(); });
+
+        let finish!: (result: string) => void;
+        const job = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
+        remote.router.on('/job', job);
+        host.start();
+        await remote.attachClient(`ws://localhost:${port}`);
+
+        const events = new NetworkEventListener();
+        const resumed = vi.fn();
+        events.on('___request.connected', resumed);
+        const result = host.router.request('/job', {}, { events, timeout: 5000 });
+        result.catch(() => { });
+
+        await waitFor(() => job.mock.calls.length === 1, 3000);
+
+        const dropConnection = () => {
+            const [socket] = remote.clients.values();
+            socket.close(3000, 'network drop');
+        };
+        const router = host.router as any;
+        const checkStatus = router.hasRequest.bind(router);
+        const statusCheck = vi.spyOn(router, 'hasRequest').mockImplementationOnce(requestId => {
+            const answer = checkStatus(requestId);
+            dropConnection();
+            return answer;
+        });
+        dropConnection();
+
+        await waitFor(() => resumed.mock.calls.length === 1, 3000);
+        finish('finished');
+
+        await expect(result).resolves.toBe('finished');
+        expect(statusCheck).toHaveBeenCalledTimes(2);
+        expect(job).toHaveBeenCalledOnce();
+    }, 15000);
 });
 
 describe('auth hosts - RemoteServer with multiple simultaneous ClientHost connections', () => {

@@ -865,7 +865,18 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
                     return;
                 }
 
-                if (await this.hasRequest(requestId)) {
+                const checkedServer = this._server!;
+                const isKnown = await this.hasRequest(requestId).catch(error => {
+                    if (checkedServer.readyState === WebSocketForce.OPEN) throw error;
+                    return false;
+                });
+
+                if (checkedServer.readyState !== WebSocketForce.OPEN) {
+                    activeRequest.server = checkedServer;
+                    return retryOnClose!();
+                }
+
+                if (isKnown) {
                     if (activeRequest.finished) {
                         return;
                     }
