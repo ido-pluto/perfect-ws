@@ -758,6 +758,33 @@ describe('auth hosts - oversized messages', () => {
         expect([...host.clients.values()]).toEqual([socket]);
     });
 
+    it('delivers messages above the 17MB that BSON serializes by default', async () => {
+        const { port, wss } = await nextServer();
+        const host = new ServerHost({ password: 'x', wsServer: wss });
+        const remote = new RemoteClient({ password: 'x', url: `ws://localhost:${port}` });
+        cleanupCallbacks.add(() => { remote.stop(); host.stop(); });
+        host.router.on('/echo', ({ text }: any) => text);
+        host.start();
+        remote.start();
+        await remote.router.serverOpen;
+        const text = 'x'.repeat(20 * 1024 * 1024);
+
+        await expect(remote.router.request('/echo', { text }, { timeout: 20_000 })).resolves.toBe(text);
+    }, 30000);
+
+    it('rejects a message that is over the limit and also above the BSON buffer', async () => {
+        const { port, wss } = await nextServer();
+        const host = new ServerHost({ password: 'x', wsServer: wss, maxMessageSize: 18 * 1024 * 1024 });
+        const remote = new RemoteClient({ password: 'x', url: `ws://localhost:${port}`, maxMessageSize: 18 * 1024 * 1024 });
+        cleanupCallbacks.add(() => { remote.stop(); host.stop(); });
+        host.router.on('/echo', ({ text }: any) => text);
+        host.start();
+        remote.start();
+        await remote.router.serverOpen;
+
+        await expect(remote.router.request('/echo', { text: 'x'.repeat(19 * 1024 * 1024) })).rejects.toMatchObject({ code: 'messageTooLarge' });
+    }, 30000);
+
     it('answers with an error when the response is over the limit', async () => {
         const { remote } = await startPair();
 

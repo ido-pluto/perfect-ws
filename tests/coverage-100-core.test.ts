@@ -208,6 +208,18 @@ describe('PerfectWS request failure and reconnect paths', () => {
             .rejects.toMatchObject({ code: 'messageTooLarge' });
     });
 
+    it('rejects a request that BSON cannot serialize', async () => {
+        const raw = testSocket();
+        const { router, setServer } = clientRouter();
+        router.config.syncRequestsWhenServerOpen = false;
+        setServer(raw.socket);
+        const circular: Record<string, unknown> = {};
+        circular.self = circular;
+
+        await expect(router.request('circular', circular)).rejects.toMatchObject({ code: 'sendFailed' });
+        expect(raw.socket.send).not.toHaveBeenCalled();
+    });
+
     it.each([false, true])('rejects a request larger than maxMessageSize before sending it (ACKs: %s)', async (enableAckSystem) => {
         const raw = testSocket();
         const { router, setServer } = clientRouter();

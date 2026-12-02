@@ -969,14 +969,28 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
     protected releaseRequestResources(_events: NetworkEventListener): void {
     }
 
-    private _serializeOutgoing(data: any) {
-        const message = this.serialize(data);
-        if (message.byteLength > this.config.maxMessageSize) {
+    private _assertMessageSize(bytes: number) {
+        if (bytes > this.config.maxMessageSize) {
             throw new PerfectWSError(
-                `Message of ${ message.byteLength } bytes exceeds the maxMessageSize limit of ${ this.config.maxMessageSize } bytes`,
+                `Message of ${ bytes } bytes exceeds the maxMessageSize limit of ${ this.config.maxMessageSize } bytes`,
                 'messageTooLarge'
             );
         }
+    }
+
+    private _serializeOutgoing(data: any) {
+        let message: Uint8Array;
+        try {
+            message = this.serialize(data);
+        } catch (error) {
+            if (errorCode(error, '') !== 'ERR_OUT_OF_RANGE') throw error;
+            // BSON serializes into a 17MB buffer, and grows it only when asked to.
+            const size = BSON.calculateObjectSize(data);
+            this._assertMessageSize(size);
+            BSON.setInternalBufferSize(size);
+            message = this.serialize(data);
+        }
+        this._assertMessageSize(message.byteLength);
         return message;
     }
 

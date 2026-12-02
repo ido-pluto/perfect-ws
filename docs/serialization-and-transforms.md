@@ -59,7 +59,7 @@ Each received view owns an exact-size backing buffer. If two sent typed views ov
 
 ### Size limit
 
-A router refuses to send a message larger than `maxMessageSize` (bytes): `request()` rejects with a `messageTooLarge` `PerfectWSError`, instead of the peer dropping the connection on its own `maxPayload`. `PerfectWSAdvanced` also applies it to each binary value. It is unlimited by default; the auth classes set it to 30MB, which is what the hosts accept. For a plain router, match your server:
+A router refuses to send a message larger than `maxMessageSize` (bytes): `request()` rejects with a `messageTooLarge` `PerfectWSError`, instead of the peer dropping the connection on its own `maxPayload`. `PerfectWSAdvanced` also applies it to each binary value. It is unlimited by default; the auth classes set it to 30MB, which is what the hosts accept. Messages up to that limit work even above BSON's default 17MB buffer, which grows on demand. For a plain router, match your server:
 
 ```typescript
 remote.router.config.maxMessageSize = 30 * 1024 * 1024;
