@@ -13,7 +13,7 @@ Every client-role router carries a persistent `clientId` (auto-generated, or sup
 
 This is automatic - it's what `RemoteClient`/`RemoteServer`'s built-in reconnect loop (see [Authentication](authentication.md#auto-reconnect-and-backoff)) already gives you for free, and it applies to any `PerfectWS`/`PerfectWSAdvanced` router as long as it isn't a `temp` one.
 
-Live values use the same mechanism. A callback or PureRPC handle remains usable after the same client instance reconnects. A completed live channel has no idle or disconnection timeout; `requestTimeout` only limits the request before its final response. The channel is released when its resources are collected or explicitly disposed, a router stops, or synchronization reports that the peer no longer knows the request.
+Live values use the same mechanism. A callback or PureRPC handle remains usable after the same client instance reconnects. A completed live channel has no idle or disconnection timeout; `requestTimeout` and `requestIdleTimeout` only limit the request before its final response. The channel is released when its resources are collected or explicitly disposed, a router stops, or synchronization reports that the peer no longer knows the request.
 
 ## Example
 

@@ -121,7 +121,7 @@ Stopping or unregistering a router releases all its live channels immediately.
 
 A live handle remains the same object across a normal reconnect of the same `RemoteClient` or `PerfectWSAdvanced.client()` instance. The reconnect handshake restores its request channel, so it can be used again after the connection returns.
 
-A read, write, or method call on a live handle waits through a temporary disconnect and resumes on the replacement socket. It has no independent reconnect deadline: it settles after delivery, local channel release/router shutdown, or synchronization confirms that the peer no longer knows the request. Cleanup follows the same rule, so a collected or disposed handle is released after reconnection. The live channel itself has no idle or disconnection timeout because `router.config.requestTimeout` stopped applying when the original request returned.
+A read, write, or method call on a live handle waits through a temporary disconnect and resumes on the replacement socket. It has no independent reconnect deadline: it settles after delivery, local channel release/router shutdown, or synchronization confirms that the peer no longer knows the request. Cleanup follows the same rule, so a collected or disposed handle is released after reconnection. The live channel itself has no idle or disconnection timeout because `router.config.requestTimeout` and `requestIdleTimeout` stopped applying when the original request returned.
 
 A new process or a new router instance cannot resume old handles, even if it reuses the same client id; the JavaScript objects and request ids no longer exist locally.
 

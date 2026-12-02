@@ -115,11 +115,12 @@ setTimeout(() => {
 
 ### Request timeouts
 
-A request may remain pending for 15 minutes by default. This is a maximum request duration, not an idle timeout. Set a longer limit for one request, or use `0` or `Infinity` when it must have no deadline:
+A request times out after 15 minutes without a response or progress event (`requestIdleTimeout`). Every progress event restarts that clock, so a long job that keeps reporting progress is not cut off. There is no limit on the total time by default (`requestTimeout` is `Infinity`). Set either limit for one request with `idleTimeout` and `timeout`, or use `0` or `Infinity` to turn one off:
 
 ```typescript
 const result = await remote.router.request('report.create', input, {
-  timeout: 30 * 60_000, // 30 minutes
+  timeout: 30 * 60_000, // 30 minutes in total
+  idleTimeout: 60_000, // or 1 minute without progress
 });
 
 await remote.router.request('worker.watch', null, { 
@@ -329,7 +330,8 @@ Messages are now MessagePack instead of BSON, so the v2 and v3 wire protocols ar
 
 - `maxMessageSize` is 30MB for every router and applies in both directions. Before login it is 64KB.
 - `PerfectWS` sends binary data as `Uint8Array`, a `Map` as an object, a `Set` as an array, and `-0` as `0`. [`PerfectWSAdvanced`](docs/serialization-and-transforms.md) keeps `Map`, `Set`, `Error` and `RegExp` as they are.
-- A `ClientHost` serves one server at a time and rejects a server with another id until the first leaves.
+- A `ClientHost` serves one server at a time and rejects a server with another id until the first leaves. Set [`maxServers`](docs/authentication.md#clienthost-with-multiple-servers) to serve several.
+- `requestTimeout` (total time) now defaults to `Infinity`, and the new `requestIdleTimeout` (default 15 minutes) limits the time without progress. Long jobs that report progress no longer need `timeout: Infinity`.
 - Optional [compression](docs/serialization-and-transforms.md#compression) is available through `config.compressionThreshold`.
 
 ## Upgrading to v2

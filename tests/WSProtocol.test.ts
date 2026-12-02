@@ -12,7 +12,8 @@ describe('PerfectWS Core', () => {
     it('should create instance with default config', () => {
       const { router } = PerfectWS.client();
       expect(router.config.clearOldRequestsDelay).toBe(1000 * 10);
-      expect(router.config.requestTimeout).toBe(1000 * 60 * 15);
+      expect(router.config.requestTimeout).toBe(Infinity);
+      expect(router.config.requestIdleTimeout).toBe(1000 * 60 * 15);
       expect(router.config.syncRequestsTimeout).toBe(1000 * 5);
       expect(router.config.maxListeners).toBe(1000);
       expect(router.config.pingRequestTimeout).toBe(1000 * 5);

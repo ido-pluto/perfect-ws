@@ -161,11 +161,17 @@ Configure behavior via `router.config` (e.g. `host.router.config.pingIntervalMs 
 - **Purpose**: Reserved per-method capacity for each internal ping/synchronization route.
 - **How it works**: Internal recovery traffic does not consume application request capacity, but a peer still cannot create an unbounded number of requests for one internal method.
 
-**`requestTimeout`** (default: 900000ms / 15 minutes)
-- **Purpose**: Default maximum duration from calling `request()` until its final response.
-- **How it works**: Override it for one call with `{ timeout: milliseconds }`; use `{ timeout: 0 }` or `{ timeout: Infinity }` to disable the deadline. The deadline is sent to the owner, so its handler `abortSignal` also fires if the connection is down when the caller times out. Both timers stop when the final response is produced.
+**`requestTimeout`** (default: `Infinity`)
+- **Purpose**: Default maximum total time from calling `request()` until its final response.
+- **How it works**: Override it for one call with `{ timeout: milliseconds }`. `0` or `Infinity` means no total limit. Progress does not extend it.
 - **Valid values**: `0`, positive finite millisecond values, and `Infinity`. Negative values, `NaN`, and `-Infinity` reject with `invalidTimeout`.
-- **Completed resources**: A returned callback, signal, or PureRPC handle is not expired by `requestTimeout`, even while disconnected. Its channel remains until automatic garbage-collection cleanup, explicit disposal, router shutdown, or synchronization proves that the peer no longer owns the request.
+
+**`requestIdleTimeout`** (default: 900000ms / 15 minutes)
+- **Purpose**: Default maximum time a request may go without a response or progress event.
+- **How it works**: Every progress event restarts this clock, so a long job that keeps reporting progress is never cut off, while one that goes quiet for this long rejects with a `timeout` error. Override it for one call with `{ idleTimeout: milliseconds }`; `0` or `Infinity` disables it. It accepts the same values as `requestTimeout`.
+- **Both limits**: Both are sent to the owner and enforced on both peers, so the handler `abortSignal` fires when either limit is reached, even if the connection is down at that moment. Both timers stop when the final response is produced.
+- **Completed resources**: A returned callback, signal, or PureRPC handle is not expired by either limit, even while disconnected. Its channel remains until automatic garbage-collection cleanup, explicit disposal, router shutdown, or synchronization proves that the peer no longer owns the request.
+
 
 **`syncRequestsTimeout`** (default: 5000ms / 5 seconds)
 - **Purpose**: Verification timeout when checking if requests are still alive between client and server
@@ -209,7 +215,7 @@ Configure behavior via `router.config` (e.g. `host.router.config.pingIntervalMs 
 **`reconnectTimeout`** (default: 60000ms / 1 minute)
 - Maximum reconnect wait for an ordinary request-send retry or non-lifecycle channel event.
 - Calls made through a live callback or PureRPC handle, cleanup, and transferred AbortSignal notifications are durable: they remain queued until reconnect, local channel release, or peer synchronization reports the request unknown.
-- The original request is bounded separately by `requestTimeout`; a completed live-resource channel has no idle timeout.
+- The original request is bounded separately by `requestTimeout` and `requestIdleTimeout`; a completed live-resource channel has no idle timeout.
 
 **`maxListeners`** (default: 1000)
 - Listener-count warning threshold passed to Node/EventEmitter-style WebSockets.
@@ -324,9 +330,9 @@ The ACK system ensures reliable message delivery by requiring acknowledgment for
 
 The protocol uses multiple timeout mechanisms that work together:
 
-1. **Request duration** uses `options.timeout ?? requestTimeout`; `0` or `Infinity` disables this deadline
+1. **Request timeouts**: `options.timeout ?? requestTimeout` is the longest total time (default none), and `options.idleTimeout ?? requestIdleTimeout` is the longest time without a response or progress event (default 15 minutes); `0` or `Infinity` disables either
 2. **Connection loss** triggers `delayBeforeReconnect` before attempting reconnection
 3. **During reconnection**, `syncRequestsTimeout` determines how long to wait for synchronization
-4. **While pending**, the original request deadline continues across reconnection
+4. **While pending**, both request timeouts keep counting across reconnection
 5. **After the final response**, live callbacks, signals, and PureRPC handles have no idle deadline
 6. **Background cleanup** runs every `clearOldRequestsDelay` as a fallback for unfinished requests only

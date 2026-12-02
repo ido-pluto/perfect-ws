@@ -5,6 +5,7 @@ import { PerfectWSAdvanced } from '../src/PerfectWSAdvanced/PerfectWSAdvanced.js
 import { NetworkEventListener } from '../src/utils/NetworkEventListener.js';
 import { WebSocketForce, type WSLike } from '../src/utils/WebSocketForce.js';
 import { createDuplexPair } from './utils/createDuplexPair.js';
+import { sleep } from '../src/utils/sleepPromise.js';
 import { DEFAULT_MAX_MESSAGE_SIZE, HANDSHAKE_MAX_MESSAGE_SIZE, encodeMessage } from '../src/utils/messageCodec.js';
 
 type TestSocket = ReturnType<typeof testSocket>;
@@ -268,7 +269,52 @@ describe('PerfectWS request failure and reconnect paths', () => {
         expect(send.mock.calls[0][1]).toBe((router as any)._server);
     });
 
-    it('uses requestTimeout by default and supports longer or disabled per-request timeouts', async () => {
+    it('times a request out only after it has been quiet for idleTimeout, however long it runs', async () => {
+        vi.useFakeTimers();
+        const raw = testSocket(WebSocketForce.CLOSED);
+        const { router } = clientRouter(raw);
+        router.config.clearOldRequestsDelay = 10_000;
+        expect(router.config.requestTimeout).toBe(Infinity);
+
+        const request = router.request('quiet', null, { idleTimeout: 100, requestId: 'quiet' });
+        const rejection = expect(request).rejects.toMatchObject({ code: 'timeout' });
+        let settled = false;
+        void request.then(() => { settled = true; }, () => { settled = true; });
+
+        for (let step = 0; step < 5; step++) {
+            await vi.advanceTimersByTimeAsync(80);
+            (router as any)._activeRequests.get('quiet').callback({ progress: step }, null, false);
+        }
+        expect(settled).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(100);
+        await rejection;
+    });
+
+    it('times a request out at its total timeout even while it reports progress', async () => {
+        vi.useFakeTimers();
+        const raw = testSocket(WebSocketForce.CLOSED);
+        const { router } = clientRouter(raw);
+        router.config.clearOldRequestsDelay = 10_000;
+
+        const request = router.request('busy', null, { timeout: 200, idleTimeout: 100, requestId: 'busy' });
+        const rejection = expect(request).rejects.toMatchObject({ code: 'timeout' });
+
+        for (let step = 0; step < 3; step++) {
+            await vi.advanceTimersByTimeAsync(60);
+            (router as any)._activeRequests.get('busy')?.callback({ progress: step }, null, false);
+        }
+        await vi.advanceTimersByTimeAsync(30);
+        await rejection;
+    });
+
+    it('rejects an invalid idleTimeout', async () => {
+        const { router } = clientRouter();
+
+        await expect(router.request('invalid-idle', null, { idleTimeout: -1 })).rejects.toMatchObject({ code: 'invalidTimeout' });
+    });
+
+    it('uses requestTimeout as the total limit by default and supports longer or disabled per-request timeouts', async () => {
         vi.useFakeTimers();
         const raw = testSocket(WebSocketForce.CLOSED);
         const { router } = clientRouter(raw);
@@ -291,11 +337,12 @@ describe('PerfectWS request failure and reconnect paths', () => {
         const controller = new AbortController();
         const unlimitedRequest = router.request('unlimited-timeout', null, {
             timeout: 0,
+            idleTimeout: 0,
             abortSignal: controller.signal,
         });
         await vi.advanceTimersByTimeAsync(10_000);
         expect([...((router as any)._activeRequests as Map<string, any>).values()]
-            .some(request => request.timeout === 0)).toBe(true);
+            .some(request => request.idleTimeout === 0)).toBe(true);
         controller.abort('test complete');
         await expect(unlimitedRequest).rejects.toMatchObject({ code: 'abort' });
     });
@@ -324,10 +371,10 @@ describe('PerfectWS request failure and reconnect paths', () => {
         router.config.clearOldRequestsDelay = 5;
 
         const unlimited = router.request('unlimited-mixed', null, {
-            timeout: Infinity,
+            idleTimeout: Infinity,
             abortSignal: controller.signal,
         });
-        const finite = router.request('finite-mixed', null, { timeout: 20 });
+        const finite = router.request('finite-mixed', null, { idleTimeout: 20 });
         const finiteRejection = expect(finite).rejects.toMatchObject({ code: 'timeout' });
         expect((router as any)._clearOldRequestActive).toBe(true);
 
@@ -335,7 +382,7 @@ describe('PerfectWS request failure and reconnect paths', () => {
         await finiteRejection;
         expect((router as any)._clearOldRequestActive).toBe(false);
         expect([...((router as any)._activeRequests as Map<string, any>).values()])
-            .toEqual([expect.objectContaining({ timeout: Infinity })]);
+            .toEqual([expect.objectContaining({ idleTimeout: Infinity })]);
 
         controller.abort('test complete');
         await expect(unlimited).rejects.toMatchObject({ code: 'abort' });
@@ -365,7 +412,7 @@ describe('PerfectWS request failure and reconnect paths', () => {
         await client.router.serverOpen;
 
         let settled = false;
-        const pending = client.router.request<string>('infinite-timeout', null, { timeout: Infinity });
+        const pending = client.router.request<string>('infinite-timeout', null, { timeout: Infinity, idleTimeout: Infinity });
         void pending.then(() => { settled = true; }, () => { settled = true; });
         await entered.promise;
         await new Promise(resolve => setTimeout(resolve, 20));
@@ -453,6 +500,40 @@ describe('PerfectWS request failure and reconnect paths', () => {
             .rejects.toMatchObject({ code: 'timeout' });
         await expect(ownerAborted.promise).resolves.toBe('Request timeout');
         await vi.waitFor(() => expect((server.router as any)._activeResponses.size).toBe(0));
+    });
+
+    it('keeps a request alive on both peers while the owner reports progress, and times out one that goes quiet', async () => {
+        const server = PerfectWS.server();
+        const client = PerfectWS.client();
+        cleanups.push(client.unregister, server.unregister);
+        for (const { router } of [server, client]) {
+            router.config.enableAckSystem = false;
+            router.config.runPingLoop = false;
+        }
+        client.router.config.syncRequestsWhenServerOpen = false;
+        const ownerAborted = Promise.withResolvers<unknown>();
+        server.router.on('working', async (_data, { send }) => {
+            for (let step = 0; step < 8; step++) {
+                await sleep(30);
+                await send({ step });
+            }
+            return 'done';
+        });
+        server.router.on('quiet', async (_data, { abortSignal }) => {
+            abortSignal.addEventListener('abort', () => ownerAborted.resolve(abortSignal.reason), { once: true });
+            await sleep(500);
+            return 'too late';
+        });
+
+        const { clientWs, serverWs } = createDuplexPair();
+        server.attachClient(serverWs as any);
+        client.setServer(clientWs as any);
+        await client.router.serverOpen;
+
+        await expect(client.router.request('working', null, { idleTimeout: 100 })).resolves.toBe('done');
+        await expect(client.router.request('working', null, { idleTimeout: 100, timeout: 150 })).rejects.toMatchObject({ code: 'timeout' });
+        await expect(client.router.request('quiet', null, { idleTimeout: 100 })).rejects.toMatchObject({ code: 'timeout' });
+        await expect(ownerAborted.promise).resolves.toBe('Request timeout');
     });
 
     it('executes the detached callback and reports a live-channel send failure', async () => {
@@ -1314,6 +1395,24 @@ describe('PerfectWS server delivery and cleanup paths', () => {
         await vi.waitFor(() => expect(router._activeResponses.has('owner-timeout')).toBe(false));
     });
 
+    it('enforces the idle timeout that the requester sent, not only its own default', async () => {
+        const router = (PerfectWS as any)._newInstance();
+        router.config.enableAckSystem = false;
+        const force = new WebSocketForce(testSocket().socket) as any;
+        force.clientId = 'client';
+        const send = vi.spyOn(router as any, '_sendWithAck').mockResolvedValue(true);
+        router.on('ownerIdle', async (_data, { abortSignal }) => {
+            await new Promise<void>(resolve => abortSignal.addEventListener('abort', () => resolve(), { once: true }));
+        });
+
+        await router._onRequest({
+            method: 'ownerIdle', requestId: 'owner-idle', clientId: 'client', idleTimeout: 1,
+        }, force);
+
+        await vi.waitFor(() => expect(send.mock.calls.some(([message]) => message.error?.code === 'timeout')).toBe(true));
+        await vi.waitFor(() => expect(router._activeResponses.has('owner-idle')).toBe(false));
+    });
+
     it('rejects malformed wire deadlines and accepts an omitted deadline with an Infinity owner default', async () => {
         const router = (PerfectWS as any)._newInstance();
         router.config.enableAckSystem = false;
@@ -1330,12 +1429,18 @@ describe('PerfectWS server delivery and cleanup paths', () => {
             }, force);
         }
 
+        for (const [index, idleTimeout] of invalidValues.entries()) {
+            await router._onRequest({
+                method: 'wire-timeout', requestId: `invalid-wire-idle-${ index }`, clientId: 'client', idleTimeout,
+            }, force);
+        }
+
         router.config.requestTimeout = NaN;
         await router._onRequest({
             method: 'wire-timeout', requestId: 'invalid-owner-config', clientId: 'client',
         }, force);
         expect(handler).not.toHaveBeenCalled();
-        expect(send).toHaveBeenCalledTimes(invalidValues.length + 1);
+        expect(send).toHaveBeenCalledTimes(invalidValues.length * 2 + 1);
         for (const [message] of send.mock.calls) {
             expect(message).toMatchObject({ error: { code: 'invalidTimeout' }, down: true });
         }
@@ -1542,7 +1647,6 @@ describe('PerfectWS server delivery and cleanup paths', () => {
     it('cleans every stale request and bounds pending aborts', async () => {
         const router = (PerfectWS as any)._newInstance();
         router.config.verbose = true;
-        router.config.requestTimeout = 1;
         router.config.clearOldRequestsDelay = 0;
         router.config.pendingAbortsMinAge = 10;
         router.config.maxPendingAborts = 0;
@@ -1556,13 +1660,13 @@ describe('PerfectWS server delivery and cleanup paths', () => {
         const finishedOpenRelease = vi.fn();
         requests.set('finished-closed', { finished: true, updateTime: 0, server: closed, release: finishedClosedRelease });
         requests.set('finished-open', { finished: true, updateTime: 0, server: open, release: finishedOpenRelease });
-        requests.set('sync-throw', { updateTime: 0, server: open, callback: remove('sync-throw') });
+        requests.set('sync-throw', { idleTimeout: 1, updateTime: 0, server: open, callback: remove('sync-throw') });
         requests.set('closed', {
-            updateTime: 0, server: closed,
+            idleTimeout: 1, updateTime: 0, server: closed,
             callback: remove('closed'),
         });
-        requests.set('open-false', { updateTime: 0, server: open, callback: remove('open-false') });
-        requests.set('open-reject', { updateTime: 0, server: open, callback: remove('open-reject') });
+        requests.set('open-false', { idleTimeout: 1, updateTime: 0, server: open, callback: remove('open-false') });
+        requests.set('open-reject', { idleTimeout: 1, updateTime: 0, server: open, callback: remove('open-reject') });
         vi.spyOn(router as any, 'hasRequest').mockImplementation((id: string) => {
             if (id === 'sync-throw') throw new Error('sync failure');
             if (id === 'open-reject') return Promise.reject(new Error('status failure'));

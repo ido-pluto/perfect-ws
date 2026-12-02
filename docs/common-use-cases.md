@@ -143,7 +143,7 @@ try {
 }
 ```
 
-The request has a 15-minute maximum duration by default. Override it for one call with `{ timeout: 30 * 60_000 }`, or use `{ timeout: 0 }` to disable it. The linked handler signal fires on timeout even if the caller disconnected. This deadline ends with the final response; it does not expire callbacks, signals, or PureRPC handles returned by that response.
+The request times out after 15 minutes without a response or progress event by default, and each progress event restarts that clock. There is no limit on the total time. Override it for one call with `{ idleTimeout }` or `{ timeout: 30 * 60_000 }` (total time), or use `0` to disable one. The linked handler signal fires on timeout even if the caller disconnected. These timeouts end with the final response; they do not expire callbacks, signals, or PureRPC handles returned by that response.
 
 ## Send binary data
 

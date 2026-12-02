@@ -7,7 +7,7 @@ import { DEFAULT_MAX_MESSAGE_SIZE, HANDSHAKE_MAX_MESSAGE_SIZE, decodeMessage, en
 import { randomUUID } from './utils/randomUUID.js';
 import { errorCode, errorMessage } from './utils/errorMessage.js';
 import { isRequestDataReplacement, type WSDataMiddleware } from './middleware/dataMiddleware.js';
-import { isFinitePositiveTimeout, isValidRequestTimeout, setLongTimeout } from './utils/setLongTimeout.js';
+import { isFinitePositiveTimeout, isValidRequestTimeout, setIdleTimeout, setLongTimeout } from './utils/setLongTimeout.js';
 import {
     CAPACITY_EXEMPT_METHODS,
     INTERNAL_EVENTS,
@@ -37,8 +37,10 @@ export type WSRequestOptions<Response = any, WSType extends WSLike = WSLike> = {
     events?: NetworkEventListener;
     abortSignal?: AbortSignal;
     requestId?: string;
-    /** Maximum request duration in milliseconds. Defaults to config.requestTimeout; 0 or Infinity disables it. */
+    /** Maximum total time in milliseconds until the final response. Defaults to config.requestTimeout; 0 or Infinity disables it. */
     timeout?: number;
+    /** Maximum time in milliseconds without a response or progress. Defaults to config.requestIdleTimeout; 0 or Infinity disables it. */
+    idleTimeout?: number;
     doNotWaitForConnection?: boolean;
     /**@internal */
     useServer?: WebSocketForce<WSType>;
@@ -72,7 +74,7 @@ type ActiveRequest = {
     abortController: AbortController;
     hasSent?: boolean;
     deliveryConfirmed?: boolean;
-    timeout: number;
+    idleTimeout: number;
     release: (error?: { message: string; code: string; }) => void;
     replay?: (server?: WebSocketForce<WSLike>) => Promise<void>;
     internal: boolean;
@@ -132,6 +134,7 @@ export type PerfectWSConfig = {
     reconnectTimeout: number;
     clearOldRequestsDelay: number;
     requestTimeout: number;
+    requestIdleTimeout: number;
     syncRequestsTimeout: number;
     maxListeners: number;
     pingRequestTimeout: number;
@@ -176,7 +179,8 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
         connectionTimeout: 1000 * 3,
         reconnectTimeout: 1000 * 60,
         clearOldRequestsDelay: 1000 * 10,
-        requestTimeout: 1000 * 60 * 15,
+        requestTimeout: Infinity,
+        requestIdleTimeout: 1000 * 60 * 15,
         syncRequestsTimeout: 1000 * 5,
         maxListeners: 1000,
         pingRequestTimeout: 1000 * 5,
@@ -451,7 +455,8 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
         }
 
         const requestTimeout = options.timeout === undefined ? this.config.requestTimeout : options.timeout;
-        if (!isValidRequestTimeout(requestTimeout)) {
+        const idleTimeout = options.idleTimeout === undefined ? this.config.requestIdleTimeout : options.idleTimeout;
+        if (!isValidRequestTimeout(requestTimeout) || !isValidRequestTimeout(idleTimeout)) {
             throw new PerfectWSError('Request timeout must be 0, a positive finite number, or Infinity', 'invalidTimeout');
         }
 
@@ -520,7 +525,7 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
             server: options.useServer ?? this._server!,
             doNotWaitForConnection: options.doNotWaitForConnection,
             abortController,
-            timeout: requestTimeout,
+            idleTimeout,
             internal: CAPACITY_EXEMPT_METHODS.has(method),
             method,
             release: releaseRequest,
@@ -616,21 +621,25 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
         hasSetRequest = true;
         this._clearOldRequests();
 
-        if (isFinitePositiveTimeout(requestTimeout)) {
-            const clearRequestTimeout = setLongTimeout(() => {
-                if (activeRequest.finished || abortController.signal.aborted) return;
+        const timeOut = () => {
+            if (activeRequest.finished || abortController.signal.aborted) return;
 
-                if (activeRequest.hasSent) {
-                    if (this._activeRequests.has(requestId)) {
-                        events.emit('___abort', 'Request timeout');
-                        activeRequest.callback(null, { message: 'Request timeout', code: 'timeout' }, true);
-                    }
-                } else {
-                    activeRequest.callback(null, { message: 'Request connecting timeout', code: 'timeout' }, true);
+            if (activeRequest.hasSent) {
+                if (this._activeRequests.has(requestId)) {
+                    events.emit('___abort', 'Request timeout');
+                    activeRequest.callback(null, { message: 'Request timeout', code: 'timeout' }, true);
                 }
-            }, requestTimeout);
-            void promise.then(clearRequestTimeout, clearRequestTimeout);
-        }
+            } else {
+                activeRequest.callback(null, { message: 'Request connecting timeout', code: 'timeout' }, true);
+            }
+        };
+        const clearTotalTimeout = setLongTimeout(timeOut, requestTimeout);
+        const clearIdleTimeout = setIdleTimeout(timeOut, idleTimeout, () => activeRequest.updateTime);
+        const clearTimeouts = () => {
+            clearTotalTimeout();
+            clearIdleTimeout();
+        };
+        void promise.then(clearTimeouts, clearTimeouts);
 
         const waitForServer = (firstTime = true, ignoreAbort = false, operationSignal?: AbortSignal) => new Promise<void>((resolve, reject) => {
             const replacementIsReady = activeRequest.server != this._server
@@ -849,7 +858,7 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
         };
         events.onAny(relayLocalEvent);
 
-        initialContent = { method, requestId, data, clientId: this.config.clientId, timeout: requestTimeout, packetId: randomUUID() };
+        initialContent = { method, requestId, data, clientId: this.config.clientId, timeout: requestTimeout, idleTimeout, packetId: randomUUID() };
         activeRequest.replay = async server => {
             if (activeRequest.finished || released || abortController.signal.aborted) return;
             activeRequest.server = server ?? this._server!;
@@ -1332,7 +1341,7 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
     }
 
     private async _onRequest(clientData: any, client: WebSocketForce<WSType>): Promise<void> {
-        const { method, requestId, data, event, packetId, clientId: claimedClientId, timeout: claimedRequestTimeout } = clientData;
+        const { method, requestId, data, event, packetId, clientId: claimedClientId, timeout: claimedRequestTimeout, idleTimeout: claimedIdleTimeout } = clientData;
 
         // FIRST: Handle ACK messages - they should never trigger an ACK response
         if (method === '___ack' && data && typeof data === 'object' && 'ackFor' in data && typeof data.ackFor === 'string') {
@@ -1411,7 +1420,8 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
         }
 
         const requestTimeout = claimedRequestTimeout === undefined ? this.config.requestTimeout : claimedRequestTimeout;
-        if (!isValidRequestTimeout(requestTimeout)) {
+        const idleTimeout = claimedIdleTimeout === undefined ? this.config.requestIdleTimeout : claimedIdleTimeout;
+        if (!isValidRequestTimeout(requestTimeout) || !isValidRequestTimeout(idleTimeout)) {
             await this._sendWithAck({
                 error: {
                     message: 'Request timeout must be 0, a positive finite number, or Infinity',
@@ -1511,7 +1521,9 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
 
         events.on('___request.resourcesChanged', onResourcesChanged);
 
+        let lastSentAt = Date.now();
         const sendJSON = async (data: any, allowPackageLoss = false, mustDeliver = false) => {
+            lastSentAt = Date.now();
             data.packetId ??= randomUUID();
             let durable = isDurableControlEvent(data) || mustDeliver;
             let rollbackPrepared = () => { };
@@ -1756,19 +1768,23 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
             return;
         }
 
-        if (isFinitePositiveTimeout(requestTimeout)) {
-            clearResponseTimeout = setLongTimeout(() => {
-                if (!beginResponseFinish()) return;
+        const timeOutResponse = () => {
+            if (!beginResponseFinish()) return;
 
-                const error = { message: 'Request timeout', code: 'timeout' };
-                abortController.abort('Request timeout');
-                void (async () => {
-                    await sendJSON({ error, requestId, down: true }, false, true);
-                    events.emit('___request.finished', { error, requestId });
-                    endResponse();
-                })();
-            }, requestTimeout);
-        }
+            const error = { message: 'Request timeout', code: 'timeout' };
+            abortController.abort('Request timeout');
+            void (async () => {
+                await sendJSON({ error, requestId, down: true }, false, true);
+                events.emit('___request.finished', { error, requestId });
+                endResponse();
+            })();
+        };
+        const clearTotalTimeout = setLongTimeout(timeOutResponse, requestTimeout);
+        const clearIdleTimeout = setIdleTimeout(timeOutResponse, idleTimeout, () => lastSentAt);
+        clearResponseTimeout = () => {
+            clearTotalTimeout();
+            clearIdleTimeout();
+        };
 
         try {
             // Early abort if abort was received before handler setup
@@ -1886,14 +1902,13 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
         try {
             while (!this._requestCleanupAbortController.signal.aborted &&
                 ([...this._activeRequests.values()].some(request => !request.finished &&
-                    isFinitePositiveTimeout(request.timeout ?? this.config.requestTimeout)) || this._pendingAborts.size > 0)) {
+                    isFinitePositiveTimeout(request.idleTimeout)) || this._pendingAborts.size > 0)) {
                 const promises: Promise<void>[] = [];
 
                 for (const [requestId, request] of this._activeRequests) {
                     if (request.finished) continue;
 
-                    const timeoutLimit = request.timeout ?? this.config.requestTimeout;
-                    const timeout = isFinitePositiveTimeout(timeoutLimit) && Date.now() - request.updateTime > timeoutLimit;
+                    const timeout = isFinitePositiveTimeout(request.idleTimeout) && Date.now() - request.updateTime > request.idleTimeout;
                     if (!timeout) continue;
 
                     const timeoutCallback = () => request.callback(null, { message: 'Request timeout', code: 'timeout' }, true);
@@ -1948,7 +1963,7 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
                 }
 
                 const hasPendingCleanup = [...this._activeRequests.values()].some(request => !request.finished &&
-                    isFinitePositiveTimeout(request.timeout ?? this.config.requestTimeout)) || this._pendingAborts.size > 0;
+                    isFinitePositiveTimeout(request.idleTimeout)) || this._pendingAborts.size > 0;
                 if (!hasPendingCleanup) break;
                 await sleep(this.config.clearOldRequestsDelay, this._requestCleanupAbortController.signal);
             }

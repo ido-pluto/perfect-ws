@@ -409,7 +409,8 @@ describe('PerfectWS Full Coverage', () => {
       const callback = vi.fn();
       router['_activeRequests'].set('old-request', {
         requestId: 'old-request',
-        updateTime: Date.now() - router.config.requestTimeout - 1000,
+        updateTime: Date.now() - router.config.requestIdleTimeout - 1000,
+        idleTimeout: router.config.requestIdleTimeout,
         server: mockWs as any,
         events,
         callback,
@@ -451,7 +452,8 @@ describe('PerfectWS Full Coverage', () => {
       });
       router['_activeRequests'].set('old-request', {
         requestId: 'old-request',
-        updateTime: Date.now() - router.config.requestTimeout - 1000,
+        updateTime: Date.now() - router.config.requestIdleTimeout - 1000,
+        idleTimeout: router.config.requestIdleTimeout,
         server: mockWs as any,
         events,
         callback,
@@ -509,7 +511,8 @@ describe('PerfectWS Full Coverage', () => {
       });
       router['_activeRequests'].set('old-request', {
         requestId: 'old-request',
-        updateTime: Date.now() - router.config.requestTimeout - 1000,
+        updateTime: Date.now() - router.config.requestIdleTimeout - 1000,
+        idleTimeout: router.config.requestIdleTimeout,
         server: mockWs as any,
         events,
         callback,

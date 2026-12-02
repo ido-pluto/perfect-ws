@@ -29,3 +29,20 @@ export function setLongTimeout(callback: () => void, delay: number): () => void 
         if (timer) clearTimeout(timer);
     };
 }
+
+/** Like setLongTimeout, but the countdown starts over for as long as `lastActivity()` keeps moving. */
+export function setIdleTimeout(callback: () => void, delay: number, lastActivity: () => number): () => void {
+    let clear!: () => void;
+    const watch = (wait: number) => {
+        clear = setLongTimeout(() => {
+            const quietFor = Date.now() - lastActivity();
+            if (quietFor < delay) {
+                watch(delay - quietFor);
+                return;
+            }
+            callback();
+        }, wait);
+    };
+    watch(delay);
+    return () => clear();
+}
