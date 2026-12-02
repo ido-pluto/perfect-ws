@@ -12,7 +12,7 @@ import {
     serverHost,
 } from '../src/index.js';
 import * as browserEntry from '../src/browser.js';
-import { DEFAULT_MAX_MESSAGE_SIZE } from '../src/auth/config.js';
+import { DEFAULT_MAX_MESSAGE_SIZE } from '../src/utils/messageCodec.js';
 
 describe('public auth and PureRPC exports', () => {
     it('exports every auth class directly and through the documented role namespaces', () => {

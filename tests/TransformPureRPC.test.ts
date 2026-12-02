@@ -299,7 +299,7 @@ describe('TransformPureRPC', () => {
             expect(serializeWith(autoWrapTransform, [1, 2, 3])).toEqual([1, 2, 3]);
         });
 
-        it('never wraps a Date, RegExp, or Promise even with the flag on - BSON already handles them (audit finding)', () => {
+        it('never wraps a Date, RegExp, or Promise even with the flag on - the wire format already handles them (audit finding)', () => {
             const autoWrapEvents = new NetworkEventListener();
             const { transform: autoWrapTransform } = createTransform(autoWrapEvents, true, true);
 

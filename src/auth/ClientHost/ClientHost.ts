@@ -2,10 +2,11 @@ import { IncomingMessage } from 'http';
 import { WebSocketServer } from 'ws';
 import { PerfectWS } from '../../PerfectWS.js';
 import { WebSocketForce, WSLike } from '../../utils/WebSocketForce.js';
-import { DEFAULT_HOST, DEFAULT_MAX_CONNECTIONS, DEFAULT_MAX_MESSAGE_SIZE, DEFAULT_PASSWORD_RATE_LIMIT_MAX_ATTEMPTS, DEFAULT_PASSWORD_RATE_LIMIT_WINDOW_MS, DEFAULT_PORT, DEFAULT_REQUEST_TIMEOUT, RATE_LIMITED_CLOSE_CODE, WRONG_PASSWORD_CLOSE_CODE } from '../config.js';
+import { DEFAULT_HOST, DEFAULT_MAX_CONNECTIONS, DEFAULT_PASSWORD_RATE_LIMIT_MAX_ATTEMPTS, DEFAULT_PASSWORD_RATE_LIMIT_WINDOW_MS, DEFAULT_PORT, DEFAULT_REQUEST_TIMEOUT, RATE_LIMITED_CLOSE_CODE, WRONG_PASSWORD_CLOSE_CODE } from '../config.js';
 import { assertFullTrustedRPCSupport } from '../utils/assertFullTrustedRPCSupport.js';
 import { generateRemoteId } from '../utils/generateRemoteId.js';
 import { PasswordRateLimiter } from '../utils/PasswordRateLimiter.js';
+import { DEFAULT_MAX_MESSAGE_SIZE } from '../../utils/messageCodec.js';
 import { validatePassword } from '../utils/validatePassword.js';
 import { waitForAuthReady } from '../utils/waitForAuthReady.js';
 
@@ -27,7 +28,7 @@ export type ClientHostOptions<Constructor extends typeof PerfectWS = typeof Perf
     logAuthFlow?: boolean;
     /** Enables PureRPC. Both peers must explicitly use PerfectWSAdvanced and opt in. */
     fullTrustedRPC?: boolean;
-    /** Protocol implementation for the persistent router. Defaults to the BSON-only PerfectWS. */
+    /** Protocol implementation for the persistent router. Defaults to the base PerfectWS. */
     perfectWSConstructor?: Constructor;
     /** Max concurrent connections (pending + attached). Defaults to 10_000. */
     maxConnections?: number;

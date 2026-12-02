@@ -5,7 +5,7 @@ import { PerfectWSAdvanced } from '../src/PerfectWSAdvanced/PerfectWSAdvanced.ts
 import { NetworkEventListener } from '../src/utils/NetworkEventListener.ts';
 import { TransformCallbacks } from '../src/PerfectWSAdvanced/transform/TransformCallbacks.ts';
 import { PerfectWSError } from '../src/PerfectWSError.ts';
-import { BSON } from 'bson';
+import { deserializeMessage, serializeMessage } from './utils/wire.ts';
 import { sleep } from '../src/utils/sleepPromise.js';
 
 vi.mock('sleep-promise', () => ({
@@ -40,7 +40,7 @@ describe('Coverage Completion Tests', () => {
       attachClient(mockWs as any);
 
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'multiResponse',
           requestId: 'multi123',
           data: { test: true }
@@ -77,7 +77,7 @@ describe('Coverage Completion Tests', () => {
 
       // Simulate server response
       await sleep(100);
-      const sentData = BSON.deserialize(mockWs.send.mock.calls[0][0]);
+      const sentData = deserializeMessage(mockWs.send.mock.calls[0][0]);
 
       if (sentData.method === '___syncRequests') {
         router['_onServerResponse']({

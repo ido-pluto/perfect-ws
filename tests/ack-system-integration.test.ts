@@ -4,7 +4,7 @@ import { WebSocketServer } from 'ws';
 import { WebSocket } from 'ws';
 import { sleep } from '../src/utils/sleepPromise.js';
 import { WebSocketForce } from '../src/utils/WebSocketForce.js';
-import { BSON } from 'bson';
+import { deserializeMessage, serializeMessage } from './utils/wire.ts';
 
 describe('ACK System Integration Tests', () => {
     const originalWebSocketSend = WebSocket.prototype.send;
@@ -89,7 +89,7 @@ describe('ACK System Integration Tests', () => {
 
             WebSocket.prototype.send = function (data: any, ...args: any[]) {
                 try {
-                    const packet = BSON.deserialize(new Uint8Array(data));
+                    const packet = deserializeMessage(new Uint8Array(data));
                     if (packet.method === 'test') testPackets++;
                     if (!droppedAck && packet.method === '___ack' && String(packet.requestId).startsWith('test')) {
                         droppedAck = true;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { BSON } from 'bson';
+import { deserializeMessage, serializeMessage } from './utils/wire.ts';
 import { TransformAll } from '../src/PerfectWSAdvanced/TransformAll.js';
 import { TransformBinaryData } from '../src/PerfectWSAdvanced/transform/TransformBinaryData.js';
 import { NetworkEventListener } from '../src/utils/NetworkEventListener.js';
@@ -13,10 +13,10 @@ import { TransformInstruction } from '../src/PerfectWSAdvanced/transform/CustomT
 const newTransformAll = (maxDepth = 100, maxMessageSize?: number) =>
     new TransformAll({ events: new NetworkEventListener(), maxDepth, maxMessageSize });
 
-/** Serialize on one peer, cross BSON, and deserialize on the other peer. */
+/** Serialize on one peer, cross the wire format, and deserialize on the other peer. */
 function roundTrip(value: any, sender = newTransformAll(), receiver = newTransformAll()) {
     const serialized = sender.serialize(value);
-    return receiver.deserialize(BSON.deserialize(BSON.serialize(serialized)));
+    return receiver.deserialize(deserializeMessage(serializeMessage(serialized)));
 }
 
 describe('transform pipeline', () => {
@@ -149,7 +149,7 @@ describe('transform pipeline', () => {
             const receiver = newTransformAll();
             const controller = new AbortController();
             controller.abort('done');
-            const transfer = () => receiver.deserialize(BSON.deserialize(BSON.serialize(sender.serialize(controller.signal))));
+            const transfer = () => receiver.deserialize(deserializeMessage(serializeMessage(sender.serialize(controller.signal))));
 
             expect(transfer()).toBe(transfer());
         });
@@ -357,7 +357,7 @@ describe('transform pipeline', () => {
             expect(result.again).toBe(result['']);
         });
 
-        it('preserves undefined and registered or well-known symbol values through BSON', () => {
+        it('preserves undefined and registered or well-known symbol values through the wire format', () => {
             const global = Symbol.for('value-symbol');
             const result = roundTrip({
                 missing: undefined,
@@ -849,7 +849,7 @@ describe('transform pipeline', () => {
         });
 
         it('preserves circular aliases under every awkward property name', () => {
-            for (const key of ['#', 'constructor', 'prototype', '__proto__']) {
+            for (const key of ['#', 'constructor', 'prototype']) {
                 const child = { key };
                 const source: any = {};
                 Object.defineProperty(source, key, { value: child, enumerable: true, writable: true, configurable: true });

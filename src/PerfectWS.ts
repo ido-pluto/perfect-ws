@@ -1,9 +1,9 @@
-import { BSON } from 'bson';
 import { NetworkEventListener } from './utils/NetworkEventListener.js';
 import { MessageEvent, WebSocketForce, WSLike } from './utils/WebSocketForce.js';
 import { PerfectWSError } from './PerfectWSError.js';
 import { PerfectWSSubRoute } from './PerfectWSSubRoute.js';
 import { sleep } from './utils/sleepPromise.js';
+import { DEFAULT_MAX_MESSAGE_SIZE, HANDSHAKE_MAX_MESSAGE_SIZE, decodeMessage, encodeMessage } from './utils/messageCodec.js';
 import { randomUUID } from './utils/randomUUID.js';
 import { errorCode, errorMessage } from './utils/errorMessage.js';
 import { isRequestDataReplacement, type WSDataMiddleware } from './middleware/dataMiddleware.js';
@@ -46,7 +46,8 @@ export type WSRequestOptions<Response = any, WSType extends WSLike = WSLike> = {
 
 export type WSClientOptions = {
     /**
-     * If true, unknown responses will be ignored and not aborted, and will not sync request when server is opened
+     * If true, unknown responses will be ignored and not aborted, and will not sync request when server is opened.
+     * Messages are also limited to 64KB and compressed ones are refused, for talking to a peer that has not logged in
      */
     temp?: boolean;
     /**
@@ -114,6 +115,11 @@ export type WSClientResult<WSType extends WSLike = WSLike, Router extends Perfec
     detachServer: () => void;
 };
 
+export type WSServerOptions = {
+    /** Messages are limited to 64KB and compressed ones are refused, for talking to a peer that has not logged in. */
+    temp?: boolean;
+};
+
 export type WSServerResult<WSType extends WSLike = WSLike, Router extends PerfectWS<WSType> = PerfectWS<WSType>> = {
     router: Router;
     attachClient: (socket: WSType | WSLike) => () => void;
@@ -155,6 +161,8 @@ export type PerfectWSConfig = {
     maxActiveRequests: number;
     maxInternalRequests: number;
     maxMessageSize: number;
+    compressionThreshold: number;
+    acceptCompressedMessages: boolean;
     maxPureRPCHandles: number;
     maxRPCOperations: number;
     autoWrapUnknownClasses: boolean;
@@ -197,7 +205,9 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
         pendingAbortsMinAge: 3000,
         maxActiveRequests: 10000,
         maxInternalRequests: 3,
-        maxMessageSize: Infinity,
+        maxMessageSize: DEFAULT_MAX_MESSAGE_SIZE,
+        compressionThreshold: Infinity,
+        acceptCompressedMessages: true,
         maxPureRPCHandles: 10_000,
         maxRPCOperations: 10_000,
         autoWrapUnknownClasses: false,
@@ -369,14 +379,11 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
         this._startAckCleanupLoop(ackCleanupAbortController);
 
         const onMessage = ({ data }: MessageEvent) => {
-            const parsedData = this.deserialize(data);
-            if (parsedData === null) {
-                // Corrupted data - ignore
-                return;
-            }
-            data = null;
+            const message = this._parseMessage(data, server);
+            if (message === null) return;
+
             try {
-                this._onServerResponse(parsedData, server);
+                this._onServerResponse(message, server);
             } catch (error) {
                 this._closeOnInvalidMessage(server, error);
             }
@@ -930,19 +937,32 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
     }
 
     protected serialize(data: any) {
-        return BSON.serialize(data);
+        return encodeMessage(data, this.config);
     }
 
     protected deserialize(data: any) {
         try {
-            return BSON.deserialize(data);
+            return decodeMessage(data, this.config);
         } catch (error) {
             if (this.config.verbose) {
-                console.log(`[PerfectWS] deserialize: BSON deserialization failed:`, error);
+                console.log(`[PerfectWS] deserialize: invalid message:`, error);
             }
             // Return null for corrupted data - the message handler should ignore it
             return null;
         }
+    }
+
+    private _limitToHandshake() {
+        this.config.maxMessageSize = HANDSHAKE_MAX_MESSAGE_SIZE;
+        this.config.acceptCompressedMessages = false;
+    }
+
+    private _parseMessage(data: any, socket: WebSocketForce<WSLike>) {
+        if (data?.byteLength > this.config.maxMessageSize) {
+            socket.forceClose(1009, 'Message too large');
+            return null;
+        }
+        return this.deserialize(data);
     }
 
     protected serializeRequestData(data: any, events: NetworkEventListener) {
@@ -969,33 +989,8 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
     protected releaseRequestResources(_events: NetworkEventListener): void {
     }
 
-    private _assertMessageSize(bytes: number) {
-        if (bytes > this.config.maxMessageSize) {
-            throw new PerfectWSError(
-                `Message of ${ bytes } bytes exceeds the maxMessageSize limit of ${ this.config.maxMessageSize } bytes`,
-                'messageTooLarge'
-            );
-        }
-    }
-
-    private _serializeOutgoing(data: any) {
-        let message: Uint8Array;
-        try {
-            message = this.serialize(data);
-        } catch (error) {
-            if (errorCode(error, '') !== 'ERR_OUT_OF_RANGE') throw error;
-            // BSON serializes into a 17MB buffer, and grows it only when asked to.
-            const size = BSON.calculateObjectSize(data);
-            this._assertMessageSize(size);
-            BSON.setInternalBufferSize(size);
-            message = this.serialize(data);
-        }
-        this._assertMessageSize(message.byteLength);
-        return message;
-    }
-
     private _sendJSON(data: any, server = this._server) {
-        return this._sendData(this._serializeOutgoing(data), server);
+        return this._sendData(this.serialize(data), server);
     }
 
     private _sendData(data: any, server = this._server) {
@@ -1033,7 +1028,7 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
         }
 
         const packetId = typeof data.packetId === 'string' ? data.packetId : randomUUID();
-        const message = this._serializeOutgoing({ ...data, packetId, requireAck: requireDelivery || undefined });
+        const message = this.serialize({ ...data, packetId, requireAck: requireDelivery || undefined });
 
         let lastError = 'Unknown error';
 
@@ -2105,6 +2100,7 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
             if (config.temp) {
                 router.config.syncRequestsWhenServerOpen = false;
                 router.config.abortUnknownResponses = false;
+                router._limitToHandshake();
             }
 
             if (config.debugging) {
@@ -2141,8 +2137,9 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
         };
     }
 
-    static server<WSType extends WSLike = WSLike>(): WSServerResult<WSType> {
+    static server<WSType extends WSLike = WSLike>(config?: WSServerOptions): WSServerResult<WSType> {
         const router = this._newInstance<WSType>();
+        if (config?.temp) router._limitToHandshake();
         const unregisterFunctions: (() => void)[] = [];
 
         // Start ACK cleanup loop for server
@@ -2195,13 +2192,10 @@ export class PerfectWS<WSType extends WSLike = WSLike, ExtraConfig = { [key: str
             const pingLoopAbortController = new AbortController();
 
             const onMessage = ({ data }: MessageEvent) => {
-                const parsedData = router.deserialize(data);
-                if (parsedData === null) {
-                    // Corrupted data - ignore
-                    return;
-                }
-                data = null;
-                router._onRequest(parsedData, socketAsWSForce)
+                const message = router._parseMessage(data, socketAsWSForce);
+                if (message === null) return;
+
+                router._onRequest(message, socketAsWSForce)
                     .catch(error => router._closeOnInvalidMessage(socketAsWSForce, error));
             };
 

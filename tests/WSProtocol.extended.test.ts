@@ -4,7 +4,7 @@ import { PerfectWSError } from '../src/PerfectWSError.ts';
 import { NetworkEventListener } from '../src/utils/NetworkEventListener.ts';
 import { WebSocketForce } from '../src/utils/WebSocketForce.ts';
 import { PerfectWSSubRoute } from '../src/PerfectWSSubRoute.ts';
-import { BSON } from 'bson';
+import { deserializeMessage, serializeMessage } from './utils/wire.ts';
 import { sleep } from '../src/utils/sleepPromise.js';
 
 vi.mock('sleep-promise', () => ({
@@ -85,7 +85,7 @@ describe('PerfectWS Extended Coverage', () => {
       };
 
       await messageHandler({
-        data: BSON.serialize(requestData)
+        data: serializeMessage(requestData)
       });
 
       expect(handler).toHaveBeenCalled();
@@ -183,7 +183,7 @@ describe('PerfectWS Extended Coverage', () => {
       const { router: client, setServer } = PerfectWS.client();
       const { clientWs, serverWs } = createDuplex();
 
-      // Real handler on server (BSON prefers object roots)
+      // Real handler on server (messages are objects)
       server.on('test', async (params) => ({ response: params.data }));
 
       attachClient(serverWs as any);
@@ -260,7 +260,7 @@ describe('PerfectWS Extended Coverage', () => {
 
       await expect(promise).rejects.toThrow('User cancelled');
       expect(consoleWarnSpy).toHaveBeenCalledWith(expect.stringContaining('Request aborted'));
-      const packets = mockWs.send.mock.calls.map(([packet]) => BSON.deserialize(packet));
+      const packets = mockWs.send.mock.calls.map(([packet]) => deserializeMessage(packet));
       expect(packets).toContainEqual(expect.objectContaining({
         requestId: expect.any(String),
         event: { eventName: '___abort', args: ['User cancelled'] },
@@ -464,7 +464,7 @@ describe('PerfectWS Extended Coverage', () => {
       attachClient(mockWs as any);
 
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'unknownMethod',
           requestId: 'test123',
           clientId: 'test-client',
@@ -588,7 +588,7 @@ describe('PerfectWS Extended Coverage', () => {
       attachClient(mockWs as any);
 
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'streamTest',
           requestId: 'stream123',
           clientId: 'test-client',
@@ -624,7 +624,7 @@ describe('PerfectWS Extended Coverage', () => {
       attachClient(mockWs as any);
 
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'rejectTest',
           requestId: 'reject123',
           clientId: 'test-client',
@@ -632,7 +632,7 @@ describe('PerfectWS Extended Coverage', () => {
         })
       });
 
-      const sentData = BSON.deserialize(mockWs.send.mock.calls[0][0]);
+      const sentData = deserializeMessage(mockWs.send.mock.calls[0][0]);
       expect(sentData.error).toEqual({ message: 'Custom error', code: 'customCode' });
     });
 
@@ -657,7 +657,7 @@ describe('PerfectWS Extended Coverage', () => {
       attachClient(mockWs as any);
 
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'throwTest',
           requestId: 'throw123',
           clientId: 'test-client',
@@ -665,7 +665,7 @@ describe('PerfectWS Extended Coverage', () => {
         })
       });
 
-      const sentData = BSON.deserialize(mockWs.send.mock.calls[0][0]);
+      const sentData = deserializeMessage(mockWs.send.mock.calls[0][0]);
       expect(sentData.error).toEqual({ message: 'Handler error', code: 'throwError' });
     });
 
@@ -689,7 +689,7 @@ describe('PerfectWS Extended Coverage', () => {
       attachClient(mockWs as any);
 
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'throwNonError',
           requestId: `throw-${_label}`,
           clientId: 'test-client',
@@ -697,7 +697,7 @@ describe('PerfectWS Extended Coverage', () => {
         })
       });
 
-      const sentData = BSON.deserialize(mockWs.send.mock.calls[0][0]);
+      const sentData = deserializeMessage(mockWs.send.mock.calls[0][0]);
       expect(sentData.error).toEqual({ message: expected, code: 'throwError' });
     });
 
@@ -721,7 +721,7 @@ describe('PerfectWS Extended Coverage', () => {
       attachClient(mockWs as any);
 
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'throwHostile',
           requestId: 'throw-hostile',
           clientId: 'test-client',
@@ -729,7 +729,7 @@ describe('PerfectWS Extended Coverage', () => {
         })
       });
 
-      const sentData = BSON.deserialize(mockWs.send.mock.calls[0][0]);
+      const sentData = deserializeMessage(mockWs.send.mock.calls[0][0]);
       expect(sentData.error).toEqual({ message: 'Unknown error', code: 'throwError' });
     });
   });
@@ -790,7 +790,7 @@ describe('PerfectWS Extended Coverage', () => {
 
       setServer(mockWs as any);
 
-      // Test with different data types (BSON requires object as root)
+      // Test with different data types (a message must be an object)
       const testData = [
         { key: 'value' },
         { array: [1, 2, 3] },

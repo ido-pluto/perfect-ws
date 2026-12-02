@@ -828,7 +828,7 @@ describe('PureRPC end to end', () => {
             const result: any = await client.request('getWidget', null);
 
             expect(result).not.toHaveProperty('___type', 'pureRPC');
-            // Not a live handle - whatever BSON does with an unrecognized class, it is not
+            // Not a live handle - whatever the wire format does with an unrecognized class, it is not
             // "a UnknownWidget with a working shout() method" on the other side.
             expect(typeof result?.shout).not.toBe('function');
         });

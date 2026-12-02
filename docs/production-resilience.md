@@ -41,7 +41,7 @@ router.config.pingRequestTimeout = 60_000;
 router.config.pingReceiveTimeout = 60_000;
 ```
 
-An 8MB message over a 400KB/s link failed with the defaults and arrived in 21 seconds with these settings. Where you can, send big files out of band (for example by URL) and keep messages small.
+An 8MB message over a 400KB/s link failed with the defaults and arrived in 21 seconds with these settings. Where you can, send big files out of band (for example by URL) and keep messages small. [Compression](serialization-and-transforms.md#compression) helps with structured messages, not with files that are already compressed.
 
 ## Reconnect backoff
 
@@ -79,7 +79,7 @@ new ServerHost({
 });
 ```
 
-`maxConnections` counts every socket from the moment it's accepted, including ones still mid-handshake - so a burst of connection attempts (even unauthenticated ones) can't exhaust your process's resources past this ceiling. `maxMessageSize` is enforced at the WebSocket layer before a message is even parsed, protecting against oversized payloads from a hostile or misbehaving peer. The auth classes also refuse to send a message over their own `maxMessageSize`, so set the same value on both sides. See [Authentication](authentication.md#rate-limiting) for `passwordRateLimit` details, including how to key it off a trusted proxy header instead of the raw socket address.
+`maxConnections` counts every socket from the moment it's accepted, including ones still mid-handshake - so a burst of connection attempts (even unauthenticated ones) can't exhaust your process's resources past this ceiling. `maxMessageSize` is enforced at the WebSocket layer before a message is even parsed, protecting against oversized payloads from a hostile or misbehaving peer. Every router refuses to send, and disconnects a peer that sends, a message over `maxMessageSize`, so set the same value on both sides. See [Authentication](authentication.md#rate-limiting) for `passwordRateLimit` details, including how to key it off a trusted proxy header instead of the raw socket address.
 
 If you customize `passwordRateLimit.maxAttempts`/`windowMs` here, update `passwordFailureDelay` on the connecting `RemoteClient`/`RemoteServer` to match - see [Backing off further after a password rejection](authentication.md#backing-off-further-after-a-password-rejection). The remote side can't learn your configured values on its own, and its default assumes the defaults here.
 

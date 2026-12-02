@@ -12,13 +12,36 @@ function url(path: 'base' | 'advanced') {
   return `ws://127.0.0.1:${port}`;
 }
 
-function openClient(advanced = false, clientId = crypto.randomUUID()) {
+const COMPRESSED_FRAME = 0xc1;
+
+/** A WebSocket that keeps a copy of every binary frame it sends and receives. */
+function recordFrames() {
+  const frames = { sent: [] as Uint8Array[], received: [] as Uint8Array[] };
+  class RecordingWebSocket extends WebSocket {
+    constructor(url: string | URL) {
+      super(url);
+      this.addEventListener('message', event => {
+        if (event.data instanceof ArrayBuffer) frames.received.push(new Uint8Array(event.data.slice(0)));
+      });
+    }
+
+    override send(data: string | ArrayBufferLike | Blob | ArrayBufferView) {
+      if (ArrayBuffer.isView(data)) frames.sent.push(new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)));
+      super.send(data as string | ArrayBufferView<ArrayBuffer>);
+    }
+  }
+  return { frames, RecordingWebSocket };
+}
+
+const wasCompressed = (frames: Uint8Array[]) => frames.some(frame => frame[0] === COMPRESSED_FRAME);
+
+function openClient(advanced = false, clientId = crypto.randomUUID(), webSocketConstructor: typeof WebSocket = WebSocket) {
   const result = advanced
     ? new browserEntry.RemoteClient({
       password: 'browser-acceptance-secret',
       id: clientId,
       url: url('advanced'),
-      webSocketConstructor: WebSocket,
+      webSocketConstructor,
       perfectWSConstructor: browserEntry.PerfectWSAdvanced,
       fullTrustedRPC: true,
       debugging: true,
@@ -28,7 +51,7 @@ function openClient(advanced = false, clientId = crypto.randomUUID()) {
       password: 'browser-acceptance-secret',
       id: clientId,
       url: url('base'),
-      webSocketConstructor: WebSocket,
+      webSocketConstructor,
       perfectWSConstructor: browserEntry.PerfectWS,
       debugging: true,
       delayBeforeReconnect: 10,
@@ -187,5 +210,61 @@ describe('browser to Node PerfectWSAdvanced', () => {
     await result.router.serverOpen;
 
     await expect(remoteCallback(9)).resolves.toBe(10);
+  });
+});
+
+describe('browser compression and binary data', () => {
+  const compressibleText = 'שלום עולם, זו הודעה ארוכה וחוזרת. '.repeat(4000);
+
+  it('compresses large messages in both directions and restores them', async () => {
+    const { frames, RecordingWebSocket } = recordFrames();
+    const { result } = openClient(false, undefined, RecordingWebSocket);
+    result.router.config.compressionThreshold = 256;
+    await result.router.serverOpen;
+    const payload = { text: compressibleText, bytes: new Uint8Array(5000).map((_, index) => index % 7), when: new Date(1_700_000_000_123) };
+
+    const echoed: any = await result.router.request('/echo', payload);
+
+    expect(echoed.text).toBe(compressibleText);
+    expect(echoed.bytes).toEqual(payload.bytes);
+    expect(echoed.when).toEqual(payload.when);
+    expect(wasCompressed(frames.sent)).toBe(true);
+    expect(wasCompressed(frames.received)).toBe(true);
+  });
+
+  it('reads compressed messages even when the browser never compresses', async () => {
+    const { frames, RecordingWebSocket } = recordFrames();
+    const { result } = openClient(false, undefined, RecordingWebSocket);
+    await result.router.serverOpen;
+
+    const echoed: any = await result.router.request('/echo', { text: compressibleText });
+
+    expect(echoed.text).toBe(compressibleText);
+    expect(wasCompressed(frames.sent)).toBe(false);
+    expect(wasCompressed(frames.received)).toBe(true);
+  });
+
+  it('carries typed arrays, Map, bigint and Date through PerfectWSAdvanced with compression', async () => {
+    const { frames, RecordingWebSocket } = recordFrames();
+    const { result } = openClient(true, undefined, RecordingWebSocket);
+    result.router.config.compressionThreshold = 256;
+    await result.router.serverOpen;
+    const payload = {
+      floats: new Float32Array(4096).fill(0.25),
+      bytes: new Uint8Array(3000).fill(7),
+      view: new DataView(new ArrayBuffer(8)),
+      map: new Map<unknown, unknown>([[1, 'a'], ['two', new Set([2])]]),
+      big: 12345678901234567890n,
+      when: new Date(1_700_000_000_123),
+      missing: undefined,
+    };
+
+    const echoed: any = await result.router.request('/echo', payload);
+
+    expect(echoed.floats).toBeInstanceOf(Float32Array);
+    expect(echoed.bytes).toBeInstanceOf(Uint8Array);
+    expect(echoed).toEqual(payload);
+    expect(wasCompressed(frames.sent)).toBe(true);
+    expect(wasCompressed(frames.received)).toBe(true);
   });
 });

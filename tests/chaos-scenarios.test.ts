@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { PerfectWS } from '../src/PerfectWS.ts';
 import { PerfectWSAdvanced } from '../src/PerfectWSAdvanced/PerfectWSAdvanced.ts';
 import { NetworkEventListener } from '../src/utils/NetworkEventListener.ts';
-import { BSON } from 'bson';
+import { deserializeMessage, serializeMessage } from './utils/wire.ts';
 import { sleep } from '../src/utils/sleepPromise.js';
 
 vi.mock('sleep-promise', () => ({
@@ -146,7 +146,7 @@ describe('Chaos Engineering - Non-Standard Scenarios', () => {
       const syncCall = mockWs.send.mock.calls.find(
         call => {
           try {
-            const data = BSON.deserialize(call[0]);
+            const data = deserializeMessage(call[0]);
             return data.method === '___syncRequests';
           } catch {
             return false;
@@ -155,11 +155,11 @@ describe('Chaos Engineering - Non-Standard Scenarios', () => {
       );
 
       if (syncCall && messageHandler) {
-        const syncData = BSON.deserialize(syncCall[0]);
+        const syncData = deserializeMessage(syncCall[0]);
         const activeRequestIds = syncData.data.activeRequestsIds || [];
         // Server doesn't know about any requests - return all as unknown
         await messageHandler({
-          data: BSON.serialize({
+          data: serializeMessage({
             requestId: syncData.requestId,
             data: activeRequestIds, // Return all request IDs as unknown
             down: true
@@ -228,14 +228,14 @@ describe('Chaos Engineering - Non-Standard Scenarios', () => {
       await sleep(10);
 
       // Get request IDs
-      const calls = mockWs.send.mock.calls.map(x => BSON.deserialize(x[0])).filter(x => x.method.startsWith('order-'));
+      const calls = mockWs.send.mock.calls.map(x => deserializeMessage(x[0])).filter(x => x.method.startsWith('order-'));
       const req1 = calls[0];
       const req2 = calls[1];
 
       // Send responses in reverse order
       if (messageHandler) {
         await messageHandler({
-          data: BSON.serialize({
+          data: serializeMessage({
             requestId: req2.requestId,
             data: { result: 'second' },
             down: true
@@ -243,7 +243,7 @@ describe('Chaos Engineering - Non-Standard Scenarios', () => {
         });
 
         await messageHandler({
-          data: BSON.serialize({
+          data: serializeMessage({
             requestId: req1.requestId,
             data: { result: 'first' },
             down: true
@@ -327,7 +327,7 @@ describe('Chaos Engineering - Non-Standard Scenarios', () => {
 
       // Send old request
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'timing',
           requestId: 'old-123',
           data: {
@@ -336,7 +336,7 @@ describe('Chaos Engineering - Non-Standard Scenarios', () => {
         })
       });
 
-      const response = BSON.deserialize(mockWs.send.mock.calls[0][0]);
+      const response = deserializeMessage(mockWs.send.mock.calls[0][0]);
       expect(response.error).toBeDefined();
     });
 
@@ -367,7 +367,7 @@ describe('Chaos Engineering - Non-Standard Scenarios', () => {
 
       // Send future request
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'future',
           requestId: 'future-123',
           data: {
@@ -376,7 +376,7 @@ describe('Chaos Engineering - Non-Standard Scenarios', () => {
         })
       });
 
-      const response = BSON.deserialize(mockWs.send.mock.calls[0][0]);
+      const response = deserializeMessage(mockWs.send.mock.calls[0][0]);
       expect(response.error).toBeDefined();
     });
   });
@@ -467,7 +467,7 @@ describe('Chaos Engineering - Non-Standard Scenarios', () => {
       // Send message with unknown structure
       if (messageHandler) {
         await messageHandler({
-          data: BSON.serialize({
+          data: serializeMessage({
             type: 'unknown-protocol-v2',
             payload: { data: 'incompatible' },
             version: 2
@@ -501,12 +501,12 @@ describe('Chaos Engineering - Non-Standard Scenarios', () => {
       });
 
       await sleep(10);
-      const sentData = BSON.deserialize(mockWs.send.mock.calls[0][0]);
+      const sentData = deserializeMessage(mockWs.send.mock.calls[0][0]);
 
       // Send malformed error response
       if (messageHandler) {
         await messageHandler({
-          data: BSON.serialize({
+          data: serializeMessage({
             requestId: sentData.requestId,
             error: 'string-instead-of-object', // Wrong format!
             down: true

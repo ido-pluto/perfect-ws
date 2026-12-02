@@ -6,7 +6,7 @@ Start with the [README quick start](../README.md#quick-start). The examples belo
 
 | What you send or return | Required protocol | What the other side receives |
 |---|---|---|
-| BSON-compatible object or array | Default `PerfectWS` | An independent value copy |
+| Plain object or array (strings, numbers, booleans, `null`, `Date`, `Uint8Array`) | Default `PerfectWS` | An independent value copy |
 | `Map`, `Set`, preserved binary/native type, custom transformed class | `PerfectWSAdvanced` | An independent value copy |
 | Function | `PerfectWSAdvanced` | A live async callback to the original function |
 | `AbortSignal` inside data | `PerfectWSAdvanced` | A live signal linked to the original signal |

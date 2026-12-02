@@ -1,19 +1,19 @@
 import { describe, it, expect } from 'vitest';
-import { BSON } from 'bson';
+import { deserializeMessage, serializeMessage } from './utils/wire.ts';
 import { TransformNativeTypes } from '../src/PerfectWSAdvanced/transform/TransformNativeTypes.js';
 import { serializeWith } from './utils/serializeWith.js';
 
-/** Round trip through BSON, the way the protocol actually ships a payload. */
+/** Round trip through the wire format, the way the protocol actually ships a payload. */
 function roundTrip(value: any, transform = new TransformNativeTypes()) {
     const serialized = serializeWith(transform, { payload: value });
-    const overTheWire = BSON.deserialize(BSON.serialize(serialized));
+    const overTheWire = deserializeMessage(serializeMessage(serialized));
     return transform.deserialize(overTheWire).payload;
 }
 
 describe('TransformNativeTypes', () => {
     describe('Set', () => {
-        it('survives BSON, which otherwise flattens a Set to {}', () => {
-            expect(BSON.deserialize(BSON.serialize({ payload: new Set([1, 2]) })).payload).toEqual({});
+        it('survives the wire format, which otherwise turns a Set into an array', () => {
+            expect(deserializeMessage(serializeMessage({ payload: new Set([1, 2]) })).payload).toEqual([1, 2]);
 
             const result = roundTrip(new Set([1, 'two', true]));
             expect(result).toBeInstanceOf(Set);
@@ -34,7 +34,7 @@ describe('TransformNativeTypes', () => {
     });
 
     describe('Map', () => {
-        it('keeps non-string keys that BSON would drop', () => {
+        it('keeps non-string keys that the wire format would turn into strings', () => {
             const result = roundTrip(new Map<any, any>([['a', 1], [2, 'b'], [true, 'c']]));
 
             expect(result).toBeInstanceOf(Map);
@@ -56,9 +56,9 @@ describe('TransformNativeTypes', () => {
     });
 
     describe('BigInt', () => {
-        it('stays a bigint, where BSON hands back a Long instance', () => {
-            const big = 9007199254740993n;
-            expect(BSON.deserialize(BSON.serialize({ payload: big })).payload).not.toBe(big);
+        it('stays a bigint, even beyond the 64 bits the wire format alone can send', () => {
+            const big = 2n ** 200n + 1n;
+            expect(() => serializeMessage({ payload: big })).toThrow();
 
             expect(roundTrip({ big }).big).toBe(big);
             expect(typeof roundTrip({ big }).big).toBe('bigint');
@@ -108,9 +108,9 @@ describe('TransformNativeTypes', () => {
     });
 
     describe('numbers', () => {
-        // BSON already carries these as doubles, so this transform deliberately stays out of
+        // The wire format already carries these as doubles, so this transform deliberately stays out of
         // the way rather than paying to visit every number in a payload.
-        it('leaves NaN and the infinities to BSON, which handles them', () => {
+        it('leaves NaN and the infinities to the wire format, which handles them', () => {
             const result = roundTrip({ a: NaN, b: Infinity, c: -Infinity });
 
             expect(result.a).toBeNaN();

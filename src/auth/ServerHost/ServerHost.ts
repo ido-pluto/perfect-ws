@@ -2,10 +2,11 @@ import { IncomingMessage } from "http";
 import { WebSocketServer } from "ws";
 import { PerfectWS } from "../../PerfectWS.js";
 import { WebSocketForce, WSLike } from "../../utils/WebSocketForce.js";
-import { AUTH_READY_MESSAGE, DEFAULT_HOST, DEFAULT_MAX_CONNECTIONS, DEFAULT_MAX_MESSAGE_SIZE, DEFAULT_PASSWORD_RATE_LIMIT_MAX_ATTEMPTS, DEFAULT_PASSWORD_RATE_LIMIT_WINDOW_MS, DEFAULT_PORT, DEFAULT_REQUEST_TIMEOUT, RATE_LIMITED_CLOSE_CODE, WRONG_PASSWORD_CLOSE_CODE } from "../config.js";
+import { AUTH_READY_MESSAGE, DEFAULT_HOST, DEFAULT_MAX_CONNECTIONS, DEFAULT_PASSWORD_RATE_LIMIT_MAX_ATTEMPTS, DEFAULT_PASSWORD_RATE_LIMIT_WINDOW_MS, DEFAULT_PORT, DEFAULT_REQUEST_TIMEOUT, RATE_LIMITED_CLOSE_CODE, WRONG_PASSWORD_CLOSE_CODE } from "../config.js";
 import { assertFullTrustedRPCSupport } from "../utils/assertFullTrustedRPCSupport.js";
 import { generateRemoteId } from "../utils/generateRemoteId.js";
 import { PasswordRateLimiter } from "../utils/PasswordRateLimiter.js";
+import { DEFAULT_MAX_MESSAGE_SIZE } from "../../utils/messageCodec.js";
 import { validatePassword } from "../utils/validatePassword.js";
 
 export type ServerHostOptions<Constructor extends typeof PerfectWS = typeof PerfectWS> = {
@@ -26,7 +27,7 @@ export type ServerHostOptions<Constructor extends typeof PerfectWS = typeof Perf
     wsServer?: WebSocketServer;
     port?: number;
     host?: string;
-    /** Protocol implementation for the persistent router. Defaults to the BSON-only PerfectWS. */
+    /** Protocol implementation for the persistent router. Defaults to the base PerfectWS. */
     perfectWSConstructor?: Constructor;
     /** Max concurrent connections (pending + attached). Defaults to `DEFAULT_MAX_CONNECTIONS`. */
     maxConnections?: number;

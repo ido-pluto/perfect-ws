@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { serializeWith } from './utils/serializeWith.js';
 import { TransformBinaryData } from '../src/PerfectWSAdvanced/transform/TransformBinaryData';
-import { BSON } from 'bson';
+import { deserializeMessage, serializeMessage } from './utils/wire.ts';
 
 describe('TransformBinaryData - Extended Tests', () => {
     let transform: TransformBinaryData;
@@ -128,15 +128,15 @@ describe('TransformBinaryData - Extended Tests', () => {
             expect(Array.from(data.float64)).toEqual(expectedFloat64);
         });
 
-        it('should handle BSON round-trips multiple times', () => {
+        it('should handle wire round-trips multiple times', () => {
             let data = { buffer: Buffer.from([10, 20, 30, 40]) };
             const expected = [10, 20, 30, 40];
 
             for (let i = 0; i < 3; i++) {
                 const transformed = serializeWith(transform, data);
-                const bsonSerialized = BSON.serialize(transformed);
-                const bsonDeserialized = BSON.deserialize(bsonSerialized);
-                data = transform.deserialize(bsonDeserialized);
+                const onTheWire = serializeMessage(transformed);
+                const received = deserializeMessage(onTheWire);
+                data = transform.deserialize(received);
             }
 
             expect(data.buffer).toBeInstanceOf(Buffer);
@@ -555,9 +555,9 @@ describe('TransformBinaryData - Extended Tests', () => {
             };
 
             const serialized = serializeWith(transform, data);
-            const bsonSerialized = BSON.serialize(serialized);
-            const bsonDeserialized = BSON.deserialize(bsonSerialized);
-            const deserialized = transform.deserialize(bsonDeserialized);
+            const onTheWire = serializeMessage(serialized);
+            const received = deserializeMessage(onTheWire);
+            const deserialized = transform.deserialize(received);
 
             expect(deserialized.sha256Hash).toBeInstanceOf(Buffer);
             expect(deserialized.sha256Hash.length).toBe(32);

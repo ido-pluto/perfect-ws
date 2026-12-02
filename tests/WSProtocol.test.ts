@@ -192,7 +192,7 @@ describe('PerfectWS Core', () => {
   });
 
   describe('Serialization', () => {
-    it('should serialize and deserialize data with BSON', () => {
+    it('should serialize and deserialize data', () => {
       const { router } = PerfectWS.client();
 
       const testData = {
@@ -207,7 +207,7 @@ describe('PerfectWS Core', () => {
       };
 
       const serialized = (router as any).serialize(testData);
-      expect(serialized).toBeInstanceOf(Buffer);
+      expect(serialized).toBeInstanceOf(Uint8Array);
 
       const deserialized = (router as any).deserialize(serialized);
       expect(deserialized.string).toBe(testData.string);
@@ -217,7 +217,7 @@ describe('PerfectWS Core', () => {
       expect(deserialized.array).toEqual(testData.array);
       expect(deserialized.object).toEqual(testData.object);
       expect(deserialized.date.getTime()).toBe(testData.date.getTime());
-      expect(deserialized.buffer.toString()).toBe(testData.buffer.toString());
+      expect(Buffer.from(deserialized.buffer).toString()).toBe(testData.buffer.toString());
     });
   });
 

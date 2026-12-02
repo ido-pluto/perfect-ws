@@ -1,10 +1,11 @@
-import { BSON } from 'bson';
+import { deserializeMessage, serializeMessage } from './utils/wire.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PerfectWS } from '../src/PerfectWS.js';
 import { PerfectWSAdvanced } from '../src/PerfectWSAdvanced/PerfectWSAdvanced.js';
 import { NetworkEventListener } from '../src/utils/NetworkEventListener.js';
 import { WebSocketForce, type WSLike } from '../src/utils/WebSocketForce.js';
 import { createDuplexPair } from './utils/createDuplexPair.js';
+import { DEFAULT_MAX_MESSAGE_SIZE, HANDSHAKE_MAX_MESSAGE_SIZE, encodeMessage } from '../src/utils/messageCodec.js';
 
 type TestSocket = ReturnType<typeof testSocket>;
 
@@ -208,7 +209,7 @@ describe('PerfectWS request failure and reconnect paths', () => {
             .rejects.toMatchObject({ code: 'messageTooLarge' });
     });
 
-    it('rejects a request that BSON cannot serialize', async () => {
+    it('rejects a request that cannot be serialized', async () => {
         const raw = testSocket();
         const { router, setServer } = clientRouter();
         router.config.syncRequestsWhenServerOpen = false;
@@ -216,7 +217,7 @@ describe('PerfectWS request failure and reconnect paths', () => {
         const circular: Record<string, unknown> = {};
         circular.self = circular;
 
-        await expect(router.request('circular', circular)).rejects.toMatchObject({ code: 'sendFailed' });
+        await expect(router.request('circular', circular)).rejects.toMatchObject({ code: 'invalidMessage' });
         expect(raw.socket.send).not.toHaveBeenCalled();
     });
 
@@ -990,6 +991,21 @@ describe('PerfectWS ACK and packet handling paths', () => {
             expect(close).not.toHaveBeenCalled();
         });
 
+        it('serializes a message once and resends the same bytes on every retry', async () => {
+            const router = ackingRouter({ ackTimeout: 10, ackRetryDelays: [10, 10] });
+            const raw = testSocket();
+            const socket = new WebSocketForce(raw.socket);
+            const serialize = vi.spyOn(router, 'serialize');
+
+            await expect(router._sendWithAck({ requestId: 'unanswered', packetId: 'unanswered' }, socket)).resolves.toBe(false);
+
+            expect(serialize).toHaveBeenCalledOnce();
+            const sent = (raw.socket.send as ReturnType<typeof vi.fn>).mock.calls.map(([frame]) => frame);
+            expect(sent).toHaveLength(3);
+            expect(sent[1]).toBe(sent[0]);
+            expect(sent[2]).toBe(sent[0]);
+        });
+
         it('shares maxTotalPendingAcks between sockets', async () => {
             const router = ackingRouter({ maxTotalPendingAcks: 1 });
             const first = testSocket();
@@ -1120,7 +1136,7 @@ describe('PerfectWS server delivery and cleanup paths', () => {
         await expect(pending).rejects.toMatchObject({ code: 'unregistered' });
     });
 
-    it('logs malformed BSON input', () => {
+    it('logs malformed input', () => {
         const router = (PerfectWS as any)._newInstance();
         router.config.verbose = true;
         const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -1915,7 +1931,7 @@ describe('PerfectWS invalid messages', () => {
         const raw = testSocket();
         clientRouter(raw);
 
-        raw.emit('message', { data: BSON.serialize({ method: '___ack' }) });
+        raw.emit('message', { data: serializeMessage({ method: '___ack' }) });
 
         expect(raw.socket.close).toHaveBeenCalledWith(1008, 'Invalid message');
     });
@@ -1927,7 +1943,7 @@ describe('PerfectWS invalid messages', () => {
         vi.spyOn(server.router as any, '_onRequest').mockRejectedValue(new Error('unexpected shape'));
         server.attachClient(raw.socket);
 
-        raw.emit('message', { data: BSON.serialize({ method: 'anything' }) });
+        raw.emit('message', { data: serializeMessage({ method: 'anything' }) });
 
         await vi.waitFor(() => expect(raw.socket.close).toHaveBeenCalledWith(1008, 'Invalid message'));
     });
@@ -1937,8 +1953,87 @@ describe('PerfectWS invalid messages', () => {
         const raw = testSocket();
         clientRouter(raw).router.config.verbose = true;
 
-        raw.emit('message', { data: BSON.serialize({ method: '___ack' }) });
+        raw.emit('message', { data: serializeMessage({ method: '___ack' }) });
 
         expect(log).toHaveBeenCalledWith('[PerfectWS] Invalid message, closing the connection:', expect.any(TypeError));
+    });
+});
+
+describe('PerfectWS message intake', () => {
+    it('limits messages to 30MB and never compresses by default', () => {
+        const { router } = clientRouter();
+
+        expect(router.config.maxMessageSize).toBe(DEFAULT_MAX_MESSAGE_SIZE);
+        expect(router.config.compressionThreshold).toBe(Infinity);
+        expect(router.config.acceptCompressedMessages).toBe(true);
+    });
+
+    it('keeps messages small and uncompressed for a peer that has not logged in', () => {
+        const { router, unregister } = PerfectWS.client({ temp: true });
+        cleanups.push(unregister);
+
+        expect(router.config.maxMessageSize).toBe(HANDSHAKE_MAX_MESSAGE_SIZE);
+        expect(router.config.acceptCompressedMessages).toBe(false);
+    });
+
+    it('keeps messages small and uncompressed for a router that waits for a peer to log in', () => {
+        const { router, unregister } = PerfectWS.server({ temp: true });
+        cleanups.push(unregister);
+
+        expect(router.config.maxMessageSize).toBe(HANDSHAKE_MAX_MESSAGE_SIZE);
+        expect(router.config.acceptCompressedMessages).toBe(false);
+    });
+
+    it('limits an Advanced router for a peer that has not logged in the same way', () => {
+        const { router, unregister } = PerfectWSAdvanced.server({ temp: true });
+        cleanups.push(unregister);
+
+        expect(router.config.maxMessageSize).toBe(HANDSHAKE_MAX_MESSAGE_SIZE);
+        expect(router.config.acceptCompressedMessages).toBe(false);
+    });
+
+    it('ignores a compressed message to a router for a peer that has not logged in', () => {
+        const message = { method: 'greet', requestId: 'r1', clientId: 'c1', data: { padding: 'x'.repeat(5000) } };
+        const compressed = encodeMessage(message, { maxMessageSize: Infinity, compressionThreshold: 256, acceptCompressedMessages: true });
+        expect(compressed[0]).toBe(0xc1);
+
+        for (const [temp, expectedCalls] of [[false, 1], [true, 0]] as const) {
+            const raw = testSocket();
+            const server = PerfectWS.server({ temp });
+            cleanups.push(server.unregister);
+            const handler = vi.fn(() => 'hello');
+            server.router.on('greet', handler);
+            server.attachClient(raw.socket);
+
+            raw.emit('message', { data: compressed });
+
+            expect(handler).toHaveBeenCalledTimes(expectedCalls);
+        }
+    });
+
+    it('closes the connection of a peer that sends a message over maxMessageSize', () => {
+        const raw = testSocket();
+        const { router } = clientRouter(raw);
+        router.config.maxMessageSize = 100;
+
+        raw.emit('message', { data: serializeMessage({ text: 'x'.repeat(500) }) });
+
+        expect(raw.socket.close).toHaveBeenCalledWith(1009, 'Message too large');
+    });
+
+    it('does not crash on a socket that delivers a message without data', () => {
+        const raw = testSocket();
+        clientRouter(raw);
+
+        expect(() => raw.emit('message', { data: undefined })).not.toThrow();
+    });
+
+    it('ignores text frames and keeps the connection', () => {
+        const raw = testSocket();
+        clientRouter(raw);
+
+        raw.emit('message', { data: '___perfect_ws_auth_ready' });
+
+        expect(raw.socket.close).not.toHaveBeenCalled();
     });
 });

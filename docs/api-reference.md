@@ -7,12 +7,13 @@ In a browser, import the core API from `perfect-ws/browser`. Condition-aware bun
 ## Types
 
 ```typescript
-import type { WSClientResult, WSServerResult, WSClientOptions, WSCallbackOptions, WSListenCallback } from 'perfect-ws';
+import type { WSClientResult, WSServerResult, WSClientOptions, WSServerOptions, WSCallbackOptions, WSListenCallback } from 'perfect-ws';
 ```
 
 - **`WSClientResult<WSType, Router>`** - return type of `PerfectWS.client()`
 - **`WSServerResult<WSType, Router>`** - return type of `PerfectWS.server()`
 - **`WSClientOptions`** - `{ temp?: boolean; debugging?: boolean; clientId?: string }`
+- **`WSServerOptions`** - `{ temp?: boolean }`, taken by `PerfectWS.server()` for the same handshake use as `config.temp` on a client
 - **`WSCallbackOptions`** - the second argument every handler/middleware receives (see below)
 
 The authentication constructors also accept `perfectWSConstructor`. It defaults to `PerfectWS`; pass `PerfectWSAdvanced` explicitly on both peers to enable advanced transforms. `fullTrustedRPC: true` requires this explicit advanced constructor.
@@ -25,7 +26,7 @@ PerfectWS.client(server: WebSocket, config?: WSClientOptions): WSClientResult
 ```
 
 - `server` (optional): a `WebSocket` to use immediately, instead of calling `setServer()` separately.
-- `config.temp`: disables request syncing and unknown-response abortion - used internally for handshake-scoped routers (see [Authentication](authentication.md#connection-lifecycle-hooks)); you generally won't set this yourself.
+- `config.temp`: disables request syncing and unknown-response abortion, limits messages to 64KB and ignores compressed ones - used internally for handshake-scoped routers (see [Authentication](authentication.md#connection-lifecycle-hooks)); you generally won't set this yourself.
 - `config.clientId`: a persistent id - see [Reconnection & Streaming](reconnection-and-streaming.md#explicit-id).
 
 **Returns:** `{ router, setServer(ws), unregister() }`.
@@ -35,7 +36,7 @@ PerfectWS.client(server: WebSocket, config?: WSClientOptions): WSClientResult
 ## `PerfectWS.server()`
 
 ```typescript
-PerfectWS.server(): WSServerResult
+PerfectWS.server(config?: WSServerOptions): WSServerResult
 ```
 
 **Returns:** `{ router, attachClient(ws), autoReconnect(url, webSocketConstructor?), unregister() }`.
@@ -217,11 +218,18 @@ Configure behavior via `router.config` (e.g. `host.router.config.pingIntervalMs 
 **`maxTransformDepth`** (default: 100)
 - Maximum depth for serializing nested objects with transforms (only for `PerfectWSAdvanced`)
 - Prevents stack overflow from deeply nested or circular structures
-- Values beyond this depth are left for BSON without further advanced-transform traversal; they are not replaced with `null`
+- Values beyond this depth are sent as they are, without further advanced-transform traversal; they are not replaced with `null`
 
-**`maxMessageSize`** (default: `Infinity`; 30MB on the auth classes)
-- Largest message the router sends, in bytes. A bigger one is refused before sending: `request()` rejects with `messageTooLarge` instead of the peer closing the connection. Keep it equal on both peers.
+**`maxMessageSize`** (default: 30MB)
+- Largest message the router sends or accepts, in bytes. A bigger one is refused before sending: `request()` rejects with `messageTooLarge`. A peer that sends one is disconnected. Keep it equal on both peers.
+- A router for a peer that has not logged in uses 64KB.
 - `PerfectWSAdvanced` applies the same limit to each binary value.
+
+**`compressionThreshold`** (default: `Infinity`)
+- Messages of at least this many bytes are compressed before sending, when that makes them smaller. `Infinity` turns compression off. Every router reads compressed messages either way. See [Compression](serialization-and-transforms.md#compression)
+
+**`acceptCompressedMessages`** (default: true)
+- Set to false to ignore compressed messages. Routers for a peer that has not logged in already do.
 
 **`fullTrustedRPC`** (default: false, `PerfectWSAdvanced` only)
 - Enables [PureRPC](pure-rpc.md) live handles. Both peers must opt in.

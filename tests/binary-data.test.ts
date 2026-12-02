@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { serializeWith } from './utils/serializeWith.js';
 import { TransformBinaryData } from '../src/PerfectWSAdvanced/transform/TransformBinaryData';
-import { BSON } from 'bson';
+import { deserializeMessage, serializeMessage } from './utils/wire.ts';
 
 describe('TransformBinaryData - Comprehensive Binary Data Tests', () => {
     let transform: TransformBinaryData;
@@ -509,51 +509,34 @@ describe('TransformBinaryData - Comprehensive Binary Data Tests', () => {
         });
     });
 
-    describe('BSON Integration', () => {
-        it('should maintain Buffer interface after BSON round-trip without transformer', () => {
-            // Demonstrate the problem with plain BSON
+    describe('Wire format integration', () => {
+        it('should turn a Buffer into a plain Uint8Array without transformer', () => {
             const original = Buffer.from([1, 2, 3, 4, 5]);
             const data = { buffer: original };
 
-            const bsonSerialized = BSON.serialize(data);
-            const bsonDeserialized = BSON.deserialize(bsonSerialized);
+            const serialized = serializeMessage(data);
+            const deserialized = deserializeMessage(serialized);
 
-            // BSON changes Buffer to BSON.Binary
-            expect(bsonDeserialized.buffer).not.toBeInstanceOf(Buffer);
-            expect(bsonDeserialized.buffer.constructor.name).toBe('Binary');
+            expect(deserialized.buffer).not.toBeInstanceOf(Buffer);
+            expect(deserialized.buffer).toBeInstanceOf(Uint8Array);
         });
 
-        it('should maintain Buffer interface after BSON round-trip WITH transformer', () => {
+        it('should maintain Buffer interface after a round-trip WITH transformer', () => {
             const original = Buffer.from([1, 2, 3, 4, 5]);
             const data = { buffer: original };
 
-            // Apply transformer before BSON
+            // Apply transformer before serializing
             const transformed = serializeWith(transform, data);
-            const bsonSerialized = BSON.serialize(transformed);
-            const bsonDeserialized = BSON.deserialize(bsonSerialized);
-            const restored = transform.deserialize(bsonDeserialized);
+            const serialized = serializeMessage(transformed);
+            const deserialized = deserializeMessage(serialized);
+            const restored = transform.deserialize(deserialized);
 
             // With transformer, we get Buffer back
             expect(restored.buffer).toBeInstanceOf(Buffer);
             expect(Buffer.compare(restored.buffer, original)).toBe(0);
         });
 
-        it('should handle BSON.Binary objects in deserialization', () => {
-            // Simulate data coming from BSON deserialization
-            const bsonBinary = new BSON.Binary(Buffer.from([10, 20, 30, 40, 50]));
-            const data = {
-                ___perfectWS: 1,
-                ___type: 'binaryData',
-                type: 'Buffer',
-                data: bsonBinary
-            };
-
-            const deserialized = transform.deserialize(data);
-            expect(deserialized).toBeInstanceOf(Buffer);
-            expect(Array.from(deserialized)).toEqual([10, 20, 30, 40, 50]);
-        });
-
-        it('should handle all typed arrays through BSON round-trip', () => {
+        it('should handle all typed arrays through a round-trip', () => {
             const data = {
                 buffer: Buffer.from([1, 2, 3]),
                 uint8: new Uint8Array([4, 5, 6]),
@@ -570,11 +553,11 @@ describe('TransformBinaryData - Comprehensive Binary Data Tests', () => {
             const expectedFloat32 = Array.from(data.float32);
             const expectedFloat64 = Array.from(data.float64);
 
-            // Full round-trip with BSON
+            // Full round-trip
             const transformed = serializeWith(transform, data);
-            const bsonSerialized = BSON.serialize(transformed);
-            const bsonDeserialized = BSON.deserialize(bsonSerialized);
-            const restored = transform.deserialize(bsonDeserialized);
+            const onTheWire = serializeMessage(transformed);
+            const received = deserializeMessage(onTheWire);
+            const restored = transform.deserialize(received);
 
             // Verify all types are restored correctly
             expect(restored.buffer).toBeInstanceOf(Buffer);

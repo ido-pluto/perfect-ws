@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
-import { BSON } from 'bson';
+import { deserializeMessage, serializeMessage } from '../utils/wire.ts';
 import { NetworkEventListener, PerfectWSAdvanced, PureRPC } from '../../src/index.js';
 import { sleep } from '../../src/utils/sleepPromise.js';
 
@@ -590,7 +590,7 @@ describe('automatic live-response lifetime', () => {
         const originalSend = first.send.bind(first) as any;
         let dropped = false;
         vi.spyOn(first, 'send').mockImplementation(((data: any, ...args: any[]) => {
-            const packet = BSON.deserialize(new Uint8Array(data));
+            const packet = deserializeMessage(new Uint8Array(data));
             if (!dropped && packet.method === '___ack' && String(packet.requestId).startsWith('callbackWithLostAck')) {
                 dropped = true;
                 return;
@@ -629,7 +629,7 @@ describe('automatic live-response lifetime', () => {
         const originalSend = ownerSocket.send.bind(ownerSocket) as any;
         let dropped = false;
         vi.spyOn(ownerSocket, 'send').mockImplementation(((data: any, ...args: any[]) => {
-            const packet = BSON.deserialize(new Uint8Array(data));
+            const packet = deserializeMessage(new Uint8Array(data));
             if (!dropped && packet.method === '___ack'
                 && String(packet.requestId).startsWith('callbackWithLateAck')) {
                 dropped = true;
@@ -666,7 +666,7 @@ describe('automatic live-response lifetime', () => {
 
         const originalSend = ownerSocket.send.bind(ownerSocket) as any;
         vi.spyOn(ownerSocket, 'send').mockImplementation(((data: any, ...args: any[]) => {
-            const packet = BSON.deserialize(new Uint8Array(data));
+            const packet = deserializeMessage(new Uint8Array(data));
             if (String(packet.requestId).startsWith('onceOnly') && (packet.method === '___ack' || packet.down === true)) return;
             return originalSend(data, ...args);
         }) as any);
@@ -704,7 +704,7 @@ describe('automatic live-response lifetime', () => {
         const originalSend = ownerSocket.send.bind(ownerSocket) as any;
         let dropOperationTraffic = true;
         vi.spyOn(ownerSocket, 'send').mockImplementation(((data: any, ...args: any[]) => {
-            const packet = BSON.deserialize(new Uint8Array(data));
+            const packet = deserializeMessage(new Uint8Array(data));
             if (dropOperationTraffic && String(packet.requestId).startsWith('counterForReplay')
                 && (packet.method === '___ack' || packet.event?.eventName === '___pureRPC.response')) return;
             return originalSend(data, ...args);

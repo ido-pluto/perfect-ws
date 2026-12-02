@@ -1,6 +1,8 @@
 # Serialization & Transforms
 
-`PerfectWS` serializes request/response data with plain BSON. `PerfectWSAdvanced` (same API, drop-in) layers additional transforms on top, applied in this order on send:
+`PerfectWS` serializes request/response data as [MessagePack](https://msgpack.org): objects, arrays, strings, numbers, booleans, `null`, `undefined`, `Date`, `BigInt` up to 64 bits, and binary data. Other values arrive as the nearest plain value: a `Map` as an object, a `Set` as an array, a `RegExp` or `Error` as an array, a function as `undefined`, and `-0` as `0`. An own `__proto__` key is renamed `__proto_`. A `Map` with object or array keys cannot be read by the receiver, so the message is dropped and `request()` times out. A symbol, a `BigInt` beyond 64 bits, a circular reference, or data nested thousands of levels deep makes `request()` reject with an `invalidMessage` error. `PerfectWSAdvanced` carries all of these except `-0` and the `__proto__` key, which behave the same there.
+
+`PerfectWSAdvanced` (same API, drop-in) layers additional transforms on top, applied in this order on send:
 
 1. **Property descriptors** - accessors and unusual data-property flags are preserved
 2. **Native types** - `Map`, `Set`, `BigInt`, `Error`, `URL`, `Date`, `RegExp`, and sparse arrays
@@ -16,7 +18,7 @@ Receiving unwinds them in a slightly different order, so that a value nested ins
 
 The passes chain: a later transform walks into an earlier one's output, so a `Buffer` or a function stored inside a `Map`, or the `get`/`set` of a property descriptor, still get converted. A getter therefore stays a live accessor across the wire - reading it calls back to the sender, so it resolves to a promise.
 
-Serializing never mutates the value you pass in - the transforms build a copy. Ordinary values cross the connection by value, never by JavaScript reference. An unregistered class may lose its prototype or serialize incorrectly through BSON, and its nested values are not guaranteed to receive advanced transforms. Register a custom transform for a value copy, or expose it explicitly with [PureRPC](pure-rpc.md) when it must remain on its owner.
+Serializing never mutates the value you pass in - the transforms build a copy. Ordinary values cross the connection by value, never by JavaScript reference. An unregistered class may lose its prototype or serialize incorrectly through the wire format, and its nested values are not guaranteed to receive advanced transforms. Register a custom transform for a value copy, or expose it explicitly with [PureRPC](pure-rpc.md) when it must remain on its owner.
 
 The authenticated classes default to base `PerfectWS` so advanced transforms are never enabled implicitly. Select `PerfectWSAdvanced` on both peers when the application needs the features on this page:
 
@@ -44,7 +46,7 @@ When wiring sockets directly, use `PerfectWSAdvanced.server()` and `PerfectWSAdv
 
 ## Binary data
 
-`Buffer` (Node), `Uint8Array`/`Int8Array`/`Uint16Array`/`Int32Array`/`Float32Array`/`Float64Array`, `ArrayBuffer`, and `DataView` all round-trip as their original type - a `Uint8Array` sent from the client arrives as a `Uint8Array` on the server, not a plain BSON `Binary` blob:
+With `PerfectWSAdvanced`, `Buffer` (Node), `Uint8Array`/`Int8Array`/`Uint16Array`/`Int32Array`/`Float32Array`/`Float64Array`, `ArrayBuffer`, and `DataView` all round-trip as their original type. The base `PerfectWS` carries all of them as their raw bytes, which always arrive as a plain `Uint8Array` with its own memory:
 
 ```typescript
 host.router.on('upload', async (data) => {
@@ -59,15 +61,29 @@ Each received view owns an exact-size backing buffer. If two sent typed views ov
 
 ### Size limit
 
-A router refuses to send a message larger than `maxMessageSize` (bytes): `request()` rejects with a `messageTooLarge` `PerfectWSError`, instead of the peer dropping the connection on its own `maxPayload`. `PerfectWSAdvanced` also applies it to each binary value. It is unlimited by default; the auth classes set it to 30MB, which is what the hosts accept. Messages up to that limit work even above BSON's default 17MB buffer, which grows on demand. For a plain router, match your server:
+`maxMessageSize` (default 30MB) limits a message in both directions. A router refuses to send a bigger one: `request()` rejects with a `messageTooLarge` `PerfectWSError`, instead of the peer dropping the connection. A peer that sends a bigger one is disconnected, and a compressed message that would expand past the limit is ignored. `PerfectWSAdvanced` also applies it to each binary value. Keep it equal on both peers:
 
 ```typescript
 remote.router.config.maxMessageSize = 30 * 1024 * 1024;
 ```
 
+A message made of millions of tiny values (empty objects or arrays) can take over 70 times its size in memory while it is read, so lower `maxMessageSize` if peers are not trusted. Compressing and reading a big message blocks the event loop for a moment. The serializer keeps its working buffer after a big message, a few times the size of the biggest one. Before a peer has logged in the limit is 64KB, so a handshake message (including anything returned by `initializeMethods`) has to stay small.
+
+### Compression
+
+A router can compress the messages it sends. Set `compressionThreshold` to the smallest message size, in bytes, worth compressing; it is `Infinity` (off) by default:
+
+```typescript
+router.config.compressionThreshold = 1024;
+```
+
+Every router reads compressed messages whether or not it compresses its own, so one peer can turn it on alone. A message stays uncompressed when compressing would not make it smaller, and compressed messages from a peer that has not logged in are ignored.
+
+It pays off for structured or text-heavy messages. Small messages save only a few bytes, and numeric arrays and binary data barely shrink, so keep the threshold at 1KB or more.
+
 ## Native types
 
-BSON has no encoding for a few everyday values and mangles them silently - a `Set` becomes `{}`, a `Map` loses every non-string key, an `Error` becomes `{}`. These round-trip properly:
+The wire format has no encoding for a few everyday values - a `Map` becomes a plain object and loses its non-string keys, a `Set` becomes an array, an `Error` becomes an array, and a `BigInt` beyond 64 bits cannot be sent. These round-trip properly:
 
 ```typescript
 host.router.on('report', async (data) => {
@@ -88,7 +104,7 @@ await remote.router.request('report', {
 
 `Error` carries `name`, `message`, `stack` and its own enumerable properties. A custom subclass arrives as a plain `Error` with `name` preserved, since the receiving side has no way to construct your class.
 
-`Map` and `Set` contents are transformed too, so a `Buffer` inside a `Map`, or a `Map` inside a `Set`, works. `undefined`, sparse array holes, circular references, and shared object identity are preserved. `Date`, `RegExp` flags, and `RegExp.lastIndex` round-trip. `NaN` and the infinities use BSON directly.
+`Map` and `Set` contents are transformed too, so a `Buffer` inside a `Map`, or a `Map` inside a `Set`, works. `undefined`, sparse array holes, circular references, and shared object identity are preserved. `Date`, `RegExp` flags, and `RegExp.lastIndex` round-trip. `NaN` and the infinities travel as plain numbers.
 
 Global symbols created with `Symbol.for()` and well-known values such as `Symbol.iterator` round-trip. Local symbols cannot be recreated on another JavaScript realm and are unsupported. One router accepts at most 10,000 distinct received global-symbol keys across all of its request channels, preventing unbounded process-global symbol registration from wire input; configure this with `maxGlobalSymbols`.
 
@@ -136,7 +152,7 @@ class MoneyTransform extends TransformInstruction<Money> {
   }
 
   serialize(obj: Money) {
-    return obj.cents; // whatever's BSON-serializable
+    return obj.cents; // anything MessagePack can carry
   }
 
   deserialize(cents: number) {
@@ -150,7 +166,7 @@ remote.router.transformers.push(new MoneyTransform()); // register on both sides
 
 `check()` is run against every object in the payload during serialization (depth-first, up to `maxTransformDepth`, default 100) - the first matching transformer wins, so put more specific checks before more general ones if you register several. Register the *same* transformers on both sides; a class only round-trips correctly if both sides agree on how to encode/decode it.
 
-Keep `serialize()` output to plain BSON-safe data. If the class owns live callbacks, signals, maps, sets, or mutable state that should stay on the original instance, PureRPC is the clearer model.
+Keep `serialize()` output to plain data: objects, arrays, strings, numbers, booleans and `null`. If the class owns live callbacks, signals, maps, sets, or mutable state that should stay on the original instance, PureRPC is the clearer model.
 
 ### Prototype RPC
 

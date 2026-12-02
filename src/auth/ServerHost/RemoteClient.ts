@@ -1,9 +1,10 @@
 import { PerfectWS } from '../../PerfectWS.js';
 import { WebSocketForce, WSLike } from '../../utils/WebSocketForce.js';
-import { DEFAULT_DELAY_BEFORE_RECONNECT, DEFAULT_MAX_MESSAGE_SIZE, DEFAULT_PASSWORD_FAILURE_RECONNECT_DELAY, isPasswordRejectionCloseCode, RATE_LIMITED_CLOSE_CODE, WRONG_PASSWORD_CLOSE_CODE } from '../config.js';
+import { DEFAULT_DELAY_BEFORE_RECONNECT, DEFAULT_PASSWORD_FAILURE_RECONNECT_DELAY, isPasswordRejectionCloseCode, RATE_LIMITED_CLOSE_CODE, WRONG_PASSWORD_CLOSE_CODE } from '../config.js';
 import { assertFullTrustedRPCSupport } from '../utils/assertFullTrustedRPCSupport.js';
 import { generateRemoteId } from '../utils/generateRemoteId.js';
 import { sleep } from '../../utils/sleepPromise.js';
+import { DEFAULT_MAX_MESSAGE_SIZE } from '../../utils/messageCodec.js';
 import { waitForAuthReady } from '../utils/waitForAuthReady.js';
 
 export type RemoteClientOptions<Constructor extends typeof PerfectWS = typeof PerfectWS> = {
@@ -37,7 +38,7 @@ export type RemoteClientOptions<Constructor extends typeof PerfectWS = typeof Pe
     maxMessageSize?: number;
     /** Enables PureRPC. Both peers must explicitly use PerfectWSAdvanced and opt in. */
     fullTrustedRPC?: boolean;
-    /** Protocol implementation for the persistent router. Defaults to the BSON-only PerfectWS. */
+    /** Protocol implementation for the persistent router. Defaults to the base PerfectWS. */
     perfectWSConstructor?: Constructor;
 } & ({
     wsServer: WSLike
@@ -129,7 +130,7 @@ export class RemoteClient<Constructor extends typeof PerfectWS = typeof PerfectW
             if (this._options.logAuthFlow && attemptCount > 0) console.log(`[PerfectWS::RemoteClient] Connection closed, attempting to reconnect... (attempt ${ attemptCount })`);
             attemptCount++;
 
-            const server = PerfectWS.server();
+            const server = PerfectWS.server({ temp: true });
             let detachAuthSocket: (() => void) | undefined;
             let closeCode: number | undefined;
             try {

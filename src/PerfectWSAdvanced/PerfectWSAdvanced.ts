@@ -1,4 +1,4 @@
-import { PerfectWS, WSClientOptions, WSClientResult, WSServerResult } from '../PerfectWS.js';
+import { PerfectWS, WSClientOptions, WSClientResult, WSServerOptions, WSServerResult } from '../PerfectWS.js';
 import { NetworkEventListener } from '../utils/NetworkEventListener.js';
 import { WSLike, WebSocketForce } from '../utils/WebSocketForce.js';
 import { TransformAll } from './TransformAll.js';
@@ -85,7 +85,7 @@ export class PerfectWSAdvanced<WSType extends WSLike = WSLike, ExtraConfig = { [
         return super.client<WSType>(server as any, config) as WSClientResult<WSType, PerfectWSAdvanced<WSType>>;
     }
 
-    static override server<WSType extends WSLike = WSLike>() {
-        return super.server<WSType>() as WSServerResult<WSType, PerfectWSAdvanced<WSType>>;
+    static override server<WSType extends WSLike = WSLike>(config?: WSServerOptions) {
+        return super.server<WSType>(config) as WSServerResult<WSType, PerfectWSAdvanced<WSType>>;
     }
 }

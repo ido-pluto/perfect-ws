@@ -22,6 +22,7 @@ export type {
     PerfectWSConfig,
     WSClientOptions,
     WSClientResult,
+    WSServerOptions,
     WSServerResult,
 } from './PerfectWS.js';
 export type { PerfectWSSubRoute as PerfectWSRouter } from './PerfectWSSubRoute.js';

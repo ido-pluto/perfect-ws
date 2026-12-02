@@ -323,6 +323,14 @@ for example `await remote.items.add(value)`. See the [PureRPC guide](docs/pure-r
 - [Production and resilience](docs/production-resilience.md) - timeouts, limits, pings, and ACK tuning
 - [API reference](docs/api-reference.md) - core types, signatures, and configuration
 
+## Upgrading to v3
+
+Messages are now MessagePack instead of BSON, so the v2 and v3 wire protocols are incompatible: upgrade both sides of a connection together. Several limits changed as well:
+
+- `maxMessageSize` is 30MB for every router and applies in both directions. Before login it is 64KB.
+- A `ClientHost` serves one server at a time and rejects a server with another id until the first leaves.
+- Optional [compression](docs/serialization-and-transforms.md#compression) is available through `config.compressionThreshold`.
+
 ## Upgrading to v2
 
 The familiar client, server, router, and request pattern remains, while v2 expands the public types and RPC APIs. The v1 and v2 wire protocols are incompatible, so upgrade both sides of a connection together.

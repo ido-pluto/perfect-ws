@@ -1,6 +1,5 @@
 export const DEFAULT_HOST = '0.0.0.0';
 export const DEFAULT_PORT = 8080;
-export const DEFAULT_MAX_MESSAGE_SIZE = 30 * 1024 * 1024;
 export const DEFAULT_MAX_CONNECTIONS = 10_000;
 export const DEFAULT_REQUEST_TIMEOUT = 5000;
 export const DEFAULT_PASSWORD_RATE_LIMIT_MAX_ATTEMPTS = 5;

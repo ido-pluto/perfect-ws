@@ -39,7 +39,7 @@ remote.start();
 await remote.router.request('echo', { message: 'hi' });
 ```
 
-`host.router` and `remote.router` are base `PerfectWS` routers by default. This security-conscious default supports BSON-compatible request/response values without automatically enabling function, descriptor, symbol, or live-object transforms. Middleware, mounted child routers, streaming, request cancellation, and reconnect behavior still work normally.
+`host.router` and `remote.router` are base `PerfectWS` routers by default. This security-conscious default supports plain request/response values (objects, arrays, strings, numbers, booleans, `null`, `Date`, `Uint8Array`) without automatically enabling function, descriptor, symbol, or live-object transforms. Middleware, mounted child routers, streaming, request cancellation, and reconnect behavior still work normally.
 
 Opt into advanced serialization explicitly and symmetrically when an application needs callbacks, preserved native types, custom transforms, transferred `AbortSignal` values, or PureRPC:
 

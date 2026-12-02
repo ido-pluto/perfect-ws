@@ -75,7 +75,8 @@
   },
   "dependencies": {
     "@types/ws": "^8.18.1",
-    "bson": "^7.3.1",
+    "fflate": "^0.8.3",
+    "msgpackr": "^2.1.4",
     "ws": "^8.21.2"
   },
   "devDependencies": {

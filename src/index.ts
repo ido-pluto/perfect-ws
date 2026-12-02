@@ -15,7 +15,7 @@ export type { ValidationOptions } from './middleware/zodValidation.js';
 export type { WSDataMiddleware } from './middleware/dataMiddleware.js';
 
 // Types
-export type { WSListenCallback, WSCallbackOptions, WSListenCallbackSend, WSRequestOptions, WSErrorShape, PerfectWSConfig, WSClientOptions, WSClientResult, WSServerResult } from './PerfectWS.js';
+export type { WSListenCallback, WSCallbackOptions, WSListenCallbackSend, WSRequestOptions, WSErrorShape, PerfectWSConfig, WSClientOptions, WSClientResult, WSServerOptions, WSServerResult } from './PerfectWS.js';
 export type { PerfectWSSubRoute as PerfectWSRouter } from './PerfectWSSubRoute.js';
 export type { WSLike } from './utils/WebSocketForce.js';
 export type { ClientHostOptions, InitializedServer, RemoteClientOptions, InitializeRemoteClient, ServerHostOptions, InitializedClient, RemoteServerOptions, InitializeRemoteServer } from './auth/auth.js';

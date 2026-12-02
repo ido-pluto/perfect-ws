@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { BSON } from 'bson';
+import { deserializeMessage, serializeMessage } from './utils/wire.ts';
 import { once } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -9,6 +9,7 @@ import { RemoteClient } from '../src/auth/ServerHost/RemoteClient.ts';
 import { ServerHost } from '../src/auth/ServerHost/ServerHost.ts';
 import { DEFAULT_DELAY_BEFORE_RECONNECT, DEFAULT_PASSWORD_FAILURE_RECONNECT_DELAY, DEFAULT_PASSWORD_RATE_LIMIT_MAX_ATTEMPTS, DEFAULT_PASSWORD_RATE_LIMIT_WINDOW_MS } from '../src/auth/config.ts';
 import { PerfectWS } from '../src/PerfectWS.ts';
+import { encodeMessage } from '../src/utils/messageCodec.ts';
 import { PerfectWSAdvanced } from '../src/PerfectWSAdvanced/PerfectWSAdvanced.ts';
 import { NetworkEventListener } from '../src/utils/NetworkEventListener.ts';
 import { WSLike } from '../src/utils/WebSocketForce.ts';
@@ -100,7 +101,7 @@ describe('auth hosts - fullTrustedRPC propagation', () => {
         expect(remote.router.config.fullTrustedRPC).toBe(true);
     });
 
-    it('defaults all four auth classes to the base BSON-only protocol', () => {
+    it('defaults all four auth classes to the base protocol', () => {
         const host = new ClientHost({ password: 'x' });
         const serverHost = new ServerHost({ password: 'x' });
         const remoteServer = new RemoteServer({ id: 'r1', password: 'x' });
@@ -758,7 +759,7 @@ describe('auth hosts - oversized messages', () => {
         expect([...host.clients.values()]).toEqual([socket]);
     });
 
-    it('delivers messages above the 17MB that BSON serializes by default', async () => {
+    it('delivers a 20MB message under the default size limit', async () => {
         const { port, wss } = await nextServer();
         const host = new ServerHost({ password: 'x', wsServer: wss });
         const remote = new RemoteClient({ password: 'x', url: `ws://localhost:${port}` });
@@ -772,18 +773,20 @@ describe('auth hosts - oversized messages', () => {
         await expect(remote.router.request('/echo', { text }, { timeout: 20_000 })).resolves.toBe(text);
     }, 30000);
 
-    it('rejects a message that is over the limit and also above the BSON buffer', async () => {
+    it('ClientHost refuses to send a request over its limit, and RemoteServer answers with an error over its limit', async () => {
         const { port, wss } = await nextServer();
-        const host = new ServerHost({ password: 'x', wsServer: wss, maxMessageSize: 18 * 1024 * 1024 });
-        const remote = new RemoteClient({ password: 'x', url: `ws://localhost:${port}`, maxMessageSize: 18 * 1024 * 1024 });
+        const host = new ClientHost({ password: 'x', wsServer: wss, maxMessageSize: 1024 });
+        const remote = new RemoteServer({ password: 'x', maxMessageSize: 1024 });
         cleanupCallbacks.add(() => { remote.stop(); host.stop(); });
-        host.router.on('/echo', ({ text }: any) => text);
+        remote.router.on('/echo', (data: any) => data.size ? 'x'.repeat(data.size) : 'ok');
         host.start();
-        remote.start();
-        await remote.router.serverOpen;
+        await remote.attachClient(`ws://localhost:${port}`);
+        await host.router.serverOpen;
 
-        await expect(remote.router.request('/echo', { text: 'x'.repeat(19 * 1024 * 1024) })).rejects.toMatchObject({ code: 'messageTooLarge' });
-    }, 30000);
+        await expect(host.router.request('/echo', { file: 'x'.repeat(5000) })).rejects.toMatchObject({ code: 'messageTooLarge' });
+        await expect(host.router.request('/echo', { size: 5000 })).rejects.toMatchObject({ code: 'messageTooLarge' });
+        await expect(host.router.request('/echo', {})).resolves.toBe('ok');
+    });
 
     it('answers with an error when the response is over the limit', async () => {
         const { remote } = await startPair();
@@ -843,6 +846,119 @@ describe('auth hosts - request bursts', () => {
     }, 15000);
 });
 
+describe('auth hosts - compression', () => {
+    const COMPRESSED_FRAME = 0xc1;
+    const compressibleText = 'שלום עולם, זו הודעה ארוכה וחוזרת. '.repeat(3000);
+
+    const startPair = async (host: ServerHost<any>, remote: RemoteClient<any>) => {
+        cleanupCallbacks.add(() => { remote.stop(); host.stop(); });
+        host.router.on('/echo', (data: any) => data);
+        host.start();
+        remote.start();
+        await remote.router.serverOpen;
+    };
+
+    it('compresses what one peer sends, and the other peer reads it without enabling anything', async () => {
+        const { port, wss } = await nextServer();
+        const host = new ServerHost({ password: 'x', wsServer: wss });
+        const remote = new RemoteClient({ password: 'x', url: `ws://localhost:${port}` });
+        host.router.config.compressionThreshold = 256;
+        await startPair(host, remote);
+        const [hostSocket] = host.clients.values();
+        const sentByHost = vi.spyOn(hostSocket, 'send');
+
+        const echoed = await remote.router.request('/echo', { text: compressibleText });
+
+        expect(echoed).toEqual({ text: compressibleText });
+        const frames = sentByHost.mock.calls.map(([frame]) => frame as Uint8Array);
+        const compressed = frames.filter(frame => frame[0] === COMPRESSED_FRAME);
+        expect(compressed).toHaveLength(1);
+        expect(compressed[0].byteLength).toBeLessThan(compressibleText.length / 10);
+    });
+
+    it('carries typed arrays, buffers and native values through PerfectWSAdvanced with compression on both sides', async () => {
+        const { port, wss } = await nextServer();
+        const host = new ServerHost({ password: 'x', wsServer: wss, perfectWSConstructor: PerfectWSAdvanced });
+        const remote = new RemoteClient({ password: 'x', url: `ws://localhost:${port}`, perfectWSConstructor: PerfectWSAdvanced });
+        host.router.config.compressionThreshold = 256;
+        remote.router.config.compressionThreshold = 256;
+        await startPair(host, remote);
+        const sample = {
+            floats: new Float32Array(4096).fill(0.25),
+            buffer: Buffer.alloc(4000, 7),
+            view: new DataView(new ArrayBuffer(8)),
+            map: new Map([[1, 'a'], [{ nested: true }, 'b']]),
+            set: new Set(['x', 'y']),
+            big: 12345678901234567890n,
+            when: new Date(1_700_000_000_123),
+            missing: undefined,
+            text: compressibleText,
+        };
+
+        const echoed: any = await remote.router.request('/echo', sample);
+
+        expect(echoed.floats).toBeInstanceOf(Float32Array);
+        expect(echoed.buffer).toBeInstanceOf(Buffer);
+        expect(echoed).toEqual(sample);
+    });
+
+    it.each([
+        ['ClientHost', ClientHost],
+        ['ServerHost', ServerHost],
+    ] as const)('%s closes a peer that sends a large message before logging in', async (_name, Host) => {
+        const { port, wss } = await nextServer();
+        const host = new Host({ password: 'x', wsServer: wss });
+        cleanupCallbacks.add(() => host.stop());
+        host.start();
+        const attacker = connectRaw(port);
+        await waitForOpen(attacker);
+
+        attacker.send(serializeMessage({ padding: 'x'.repeat(100 * 1024) }));
+
+        const [code] = await once(attacker, 'close');
+        expect(code).toBe(1009);
+    });
+});
+
+describe('auth hosts - a host that has not been trusted yet', () => {
+    const askForPassword = { clientId: 'host', packetId: 'packet', data: 'x'.repeat(5000) };
+    const plain = { maxMessageSize: Infinity, compressionThreshold: Infinity, acceptCompressedMessages: true };
+    const dialers = [
+        ['RemoteClient', '___sh_password', (url: string) => { const remote = new RemoteClient({ password: 'x', url }); remote.start(); return remote; }],
+        ['RemoteServer', '___ch_password', (url: string) => { const remote = new RemoteServer({ password: 'x' }); void remote.attachClient(url); return remote; }],
+    ] as const;
+
+    const meetHost = async (dial: (url: string) => { stop(): void; }) => {
+        const { port, wss } = await nextServer();
+        const answers: any[] = [];
+        const connected = new Promise<WebSocket>(resolve => wss.once('connection', socket => {
+            socket.on('message', data => answers.push(deserializeMessage(data)));
+            resolve(socket);
+        }));
+        const dialer = dial(`ws://localhost:${port}`);
+        cleanupCallbacks.add(() => dialer.stop());
+        return { socket: await connected, answers };
+    };
+
+    it.each(dialers)('%s ignores a compressed message from the host and still answers a plain one', async (_name, route, dial) => {
+        const { socket, answers } = await meetHost(dial);
+
+        socket.send(encodeMessage({ method: route, requestId: 'compressed', ...askForPassword }, { ...plain, compressionThreshold: 256 }));
+        socket.send(encodeMessage({ method: route, requestId: 'plain', ...askForPassword }, plain));
+
+        await waitFor(() => answers.some(answer => answer.requestId === 'plain'), 3000);
+        expect(answers.some(answer => answer.requestId === 'compressed')).toBe(false);
+    });
+
+    it.each(dialers)('%s disconnects from a host that sends a large message', async (_name, route, dial) => {
+        const { socket } = await meetHost(dial);
+
+        socket.send(encodeMessage({ method: route, requestId: 'large', clientId: 'host', packetId: 'packet', data: 'x'.repeat(100 * 1024) }, plain));
+
+        await Promise.race([once(socket, 'close'), sleep(3000).then(() => { throw new Error('the dialing side kept the connection open'); })]);
+    });
+});
+
 describe('auth hosts - peers that have not logged in', () => {
     const startHost = async (kind: 'ClientHost' | 'ServerHost') => {
         const { port, wss } = await nextServer();
@@ -858,7 +974,7 @@ describe('auth hosts - peers that have not logged in', () => {
         const attacker = connectRaw(await startHost(kind));
         await waitForOpen(attacker);
 
-        attacker.send(BSON.serialize({ method: '___ack' }));
+        attacker.send(serializeMessage({ method: '___ack' }));
 
         const [code] = await once(attacker, 'close');
         expect(code).toBe(1008);

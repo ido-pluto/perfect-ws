@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Binary } from 'bson';
 import { TransformAbortSignal } from '../src/PerfectWSAdvanced/transform/TransformAbortSignal.js';
 import { TransformBinaryData } from '../src/PerfectWSAdvanced/transform/TransformBinaryData.js';
 import { TransformCallbacks } from '../src/PerfectWSAdvanced/transform/TransformCallbacks.js';
@@ -161,12 +160,11 @@ describe('remaining transform safety paths', () => {
         const transform = new TransformBinaryData();
         const anyTransform = transform as any;
 
-        expect([...anyTransform._extractBytes({ buffer: new ArrayBuffer(2) })]).toEqual([0, 0]);
-        expect([...anyTransform._extractBytes({ constructor: { name: 'Binary' }, buffer: new ArrayBuffer(2) })]).toEqual([0, 0]);
         expect([...anyTransform._extractBytes(new Uint8Array([1, 2]))]).toEqual([1, 2]);
-        expect([...anyTransform._extractBytes(new Binary(new Uint8Array([2, 3])))]).toEqual([2, 3]);
-        expect([...anyTransform._extractBytes(new ArrayBuffer(2))]).toEqual([0, 0]);
-        expect([...anyTransform._extractBytes([3, 4])]).toEqual([3, 4]);
+        expect([...anyTransform._extractBytes(Buffer.from([2, 3]))]).toEqual([2, 3]);
+        for (const notBytes of [[3, 4], 'text', new ArrayBuffer(2), { buffer: new ArrayBuffer(2) }, null]) {
+            expect(() => anyTransform._extractBytes(notBytes)).toThrow('Binary data must be bytes');
+        }
         expect(anyTransform._restoreType('UnknownBinaryType', new Uint8Array([5]))).toEqual(new Uint8Array([5]));
 
         class UnsupportedBinary { }
@@ -183,24 +181,10 @@ describe('remaining transform safety paths', () => {
         const originalHasBuffer = (TransformBinaryData as any).HAS_BUFFER;
         (TransformBinaryData as any).HAS_BUFFER = false;
         try {
-            expect(serializeWith(transform, new Uint8Array([8, 9])).data).toBeInstanceOf(Uint8Array);
-            expect([...anyTransform._extractBytes(new Binary(new Uint8Array([2, 3])))]).toEqual([2, 3]);
-            expect([...anyTransform._extractBytes([6, 7])]).toEqual([6, 7]);
-            expect([...anyTransform._extractBytes({ constructor: { name: 'Binary' }, buffer: new Uint8Array([4]) })]).toEqual([4]);
+            expect([...anyTransform._restoreType('Buffer', new Uint8Array([6, 7]))]).toEqual([6, 7]);
         } finally {
             (TransformBinaryData as any).HAS_BUFFER = originalHasBuffer;
         }
-
-        let bufferRead = 0;
-        const bsonArrayBuffer = {
-            constructor: { name: 'Binary' },
-            get buffer() { return ++bufferRead === 1 ? undefined : new Uint8Array([10]).buffer; },
-        };
-        expect([...anyTransform._extractBytes(bsonArrayBuffer)]).toEqual([10]);
-
-        const bsonArray: any = [11, 12];
-        Object.defineProperty(bsonArray, 'constructor', { value: { name: 'Binary' } });
-        expect([...anyTransform._extractBytes(bsonArray)]).toEqual([11, 12]);
 
         types.CustomBytes = Uint8Array;
         expect(anyTransform._restoreType('CustomBytes', new Uint8Array([13]))).toEqual(new Uint8Array([13]));
@@ -209,6 +193,31 @@ describe('remaining transform safety paths', () => {
         expect(() => anyTransform._restoreType('Uint16Array', new Uint8Array(3)))
             .toThrow('Invalid byte length');
 
+    });
+
+    it.each([
+        ['not a list', 'bad'],
+        ['an entry that is not a pair', ['name']],
+        ['an entry without a value', [['name']]],
+        ['an entry with a numeric key', [[5, 1]]],
+    ])('leaves a binary marker intact when its properties are %s', (_name, properties) => {
+        const transform = new TransformBinaryData();
+        const marker = { ___perfectWS: 1, ___type: 'binaryData', type: 'Uint8Array', data: new Uint8Array([1]), properties };
+
+        expect(transform.deserialize(marker)).toBe(marker);
+    });
+
+    it('restores string and symbol keyed properties of a binary value', () => {
+        const transform = new TransformBinaryData();
+        const tag = Symbol.for('tag');
+        const marker = { ___perfectWS: 1, ___type: 'binaryData', type: 'Uint8Array', data: new Uint8Array([1]), properties: [['name', 'a'], [tag, 'b']] };
+
+        const restored: any = transform.deserialize(marker);
+
+        expect(restored).toBeInstanceOf(Uint8Array);
+        expect(restored.name).toBe('a');
+        expect(restored[tag]).toBe('b');
+        expect(transform.deserialize({ ...marker, properties: undefined })).toEqual(new Uint8Array([1]));
     });
 
     it('leaves a binary marker intact if reconstruction unexpectedly fails', () => {

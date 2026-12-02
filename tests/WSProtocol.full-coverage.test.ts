@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { PerfectWS } from '../src/PerfectWS';
-import { BSON } from 'bson';
+import { deserializeMessage, serializeMessage } from './utils/wire.ts';
 import { NetworkEventListener } from '../src/utils/NetworkEventListener';
 import { WebSocketForce } from '../src/utils/WebSocketForce';
 import { sleep } from '../src/utils/sleepPromise.js';
@@ -146,7 +146,7 @@ describe('PerfectWS Full Coverage', () => {
       attachClient(mockWs as any);
 
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'streamTest',
           requestId: 'test123',
           clientId: 'test-client',
@@ -180,7 +180,7 @@ describe('PerfectWS Full Coverage', () => {
       attachClient(mockWs as any);
 
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'failTest',
           requestId: 'fail123',
           clientId: 'test-client',
@@ -217,7 +217,7 @@ describe('PerfectWS Full Coverage', () => {
       attachClient(mockWs as any);
 
       const requestPromise = messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'longTest',
           requestId: 'long123',
           clientId: 'test-client',
@@ -253,7 +253,7 @@ describe('PerfectWS Full Coverage', () => {
 
       // Start request
       const requestPromise = messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'abortableTest',
           requestId: 'abort123',
           clientId: 'test-client',
@@ -265,7 +265,7 @@ describe('PerfectWS Full Coverage', () => {
 
       // Send abort event
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           requestId: 'abort123',
           clientId: 'test-client',
           event: { eventName: '___abort', args: ['User cancelled'] }
@@ -289,7 +289,7 @@ describe('PerfectWS Full Coverage', () => {
 
       // Send event for non-existent request
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           requestId: 'unknown123',
           clientId: 'test-client',
           event: { eventName: 'customEvent', args: ['test'] }
@@ -299,7 +299,7 @@ describe('PerfectWS Full Coverage', () => {
       // Should send error response
       await sleep(10);
       expect(mockWs.send).toHaveBeenCalled();
-      const sentData = BSON.deserialize(mockWs.send.mock.calls[0][0]);
+      const sentData = deserializeMessage(mockWs.send.mock.calls[0][0]);
       expect(sentData.error).toBeDefined();
       expect(sentData.error.code).toBe('requestNotFound');
     });
@@ -320,7 +320,7 @@ describe('PerfectWS Full Coverage', () => {
       attachClient(mockWs as any);
 
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'errorTest',
           requestId: 'error123',
           clientId: 'test-client',
@@ -329,7 +329,7 @@ describe('PerfectWS Full Coverage', () => {
       });
 
       await sleep(10);
-      const sentData = BSON.deserialize(mockWs.send.mock.calls[0][0]);
+      const sentData = deserializeMessage(mockWs.send.mock.calls[0][0]);
       expect(sentData.error.message).toBe('Custom error message');
       expect(sentData.error.code).toBe('CUSTOM_CODE');
     });
@@ -351,7 +351,7 @@ describe('PerfectWS Full Coverage', () => {
       attachClient(mockWs as any);
 
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'throwTest',
           requestId: 'throw123',
           clientId: 'test-client',
@@ -360,7 +360,7 @@ describe('PerfectWS Full Coverage', () => {
       });
 
       await sleep(10);
-      const sentData = BSON.deserialize(mockWs.send.mock.calls[0][0]);
+      const sentData = deserializeMessage(mockWs.send.mock.calls[0][0]);
       expect(sentData.error.message).toBe('Test error');
       expect(sentData.error.code).toBe('throwError');
     });
@@ -383,7 +383,7 @@ describe('PerfectWS Full Coverage', () => {
       attachClient(mockWs as any);
 
       await messageHandler({
-        data: BSON.serialize({
+        data: serializeMessage({
           method: 'throwCodeTest',
           requestId: 'throwCode123',
           clientId: 'test-client',
@@ -392,7 +392,7 @@ describe('PerfectWS Full Coverage', () => {
       });
 
       await sleep(10);
-      const sentData = BSON.deserialize(mockWs.send.mock.calls[0][0]);
+      const sentData = deserializeMessage(mockWs.send.mock.calls[0][0]);
       expect(sentData.error.message).toBe('Test error with code');
       expect(sentData.error.code).toBe('SPECIFIC_ERROR');
     });
@@ -467,14 +467,14 @@ describe('PerfectWS Full Coverage', () => {
 
       // Respond that server doesn't have the request
       const hasRequestCall = mockWs.send.mock.calls.find(call => {
-        const data = BSON.deserialize(call[0]);
+        const data = deserializeMessage(call[0]);
         return data.method === '___hasRequest';
       });
 
       if (hasRequestCall) {
-        const requestData = BSON.deserialize(hasRequestCall[0]);
+        const requestData = deserializeMessage(hasRequestCall[0]);
         await messageHandler({
-          data: BSON.serialize({
+          data: serializeMessage({
             requestId: requestData.requestId,
             data: false,
             down: true
@@ -799,14 +799,14 @@ describe('PerfectWS Full Coverage', () => {
       // Respond to sync requests
       await sleep(10);
       const syncCall = newWs.send.mock.calls.find(call => {
-        const data = BSON.deserialize(call[0]);
+        const data = deserializeMessage(call[0]);
         return data.method === '___syncRequests';
       });
 
       if (syncCall && messageHandler) {
-        const syncData = BSON.deserialize(syncCall[0]);
+        const syncData = deserializeMessage(syncCall[0]);
         await messageHandler({
-          data: BSON.serialize({
+          data: serializeMessage({
             requestId: syncData.requestId,
             data: [],
             down: true

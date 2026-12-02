@@ -44,6 +44,7 @@ export async function startAcceptanceServer() {
     router.config.runPingLoop = false;
     router.config.requestTimeout = 5_000;
     router.config.reconnectTimeout = 5_000;
+    router.config.compressionThreshold = 256;
   }
   advanced.router.config.fullTrustedRPC = true;
   advanced.router.transformers.push(new MoneyTransform());
@@ -74,6 +75,7 @@ export async function startAcceptanceServer() {
     return { aborted: true };
   });
   base.router.on('/abort-status', () => ({ reason: lastRequestAbort }));
+  base.router.on('/echo', (data: any) => data);
   base.router.on('/drop-connection', (_data, { ws }) => {
     setTimeout(() => ws.forceClose(4000, 'browser reconnect test'), 10);
     return { dropping: true };
@@ -97,6 +99,7 @@ export async function startAcceptanceServer() {
     response.self = response;
     return response;
   });
+  advanced.router.on('/echo', (data: any) => data);
   advanced.router.on('/node-callback', () => (value: number) => value + 1);
   advanced.router.on('/counter', () => new Counter());
   advanced.router.on('/signal', async (data: { first: AbortSignal; second: AbortSignal }) => {

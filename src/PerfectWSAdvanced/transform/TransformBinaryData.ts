@@ -1,11 +1,10 @@
-import { Binary } from 'bson';
 import { createTransformMarker, transformReceivedDeserializeType, transformSendRecursive } from './utils/changeType.js';
 import { PureValueClone } from './utils/PureValueClone.js';
 import { PerfectWSError } from '../../PerfectWSError.js';
 import { bindFunction } from './utils/bindFunction.js';
 
 /**
- * Transforms binary data types to maintain their interface through BSON serialization.
+ * Transforms binary data types to maintain their interface through serialization.
  * Works in both Node.js (with Buffer) and browser environments (TypedArrays only).
  * Supports: Buffer (Node.js), TypedArrays, ArrayBuffer, DataView
  */
@@ -89,61 +88,18 @@ export class TransformBinaryData {
                     );
                 }
 
-                const binaryData = TransformBinaryData.HAS_BUFFER
-                    ? Buffer.from(detected.bytes)
-                    : detected.bytes;
-
                 return createTransformMarker('binaryData', {
                     type: detected.type,
-                    data: binaryData,
+                    data: detected.bytes,
                     properties: this._encodeProperties(data),
                 });
             }
         });
     }
 
-    private _extractBytes(data: any): Uint8Array {
-        if (TransformBinaryData.HAS_BUFFER && Buffer.isBuffer(data)) {
-            return new Uint8Array(data.buffer, data.byteOffset, data.length);
-        }
-
-        if (data?.buffer && !ArrayBuffer.isView(data)) {
-            if (TransformBinaryData.HAS_BUFFER && Buffer.isBuffer(data.buffer)) {
-                return new Uint8Array(data.buffer.buffer, data.buffer.byteOffset, data.buffer.length);
-            }
-            if (data.buffer instanceof ArrayBuffer) {
-                return new Uint8Array(data.buffer);
-            }
-        }
-
-        if (data instanceof Binary || data?.constructor?.name === 'Binary') {
-            const buf = data instanceof Binary
-                ? Binary.prototype.value.call(data)
-                : data.buffer || data;
-            if (buf instanceof ArrayBuffer) {
-                return new Uint8Array(buf);
-            }
-            if (buf instanceof Uint8Array) {
-                return buf;
-            }
-            if (TransformBinaryData.HAS_BUFFER) {
-                return new Uint8Array(Buffer.from(buf));
-            }
-        }
-
-        if (data instanceof Uint8Array) {
-            return data;
-        }
-
-        if (data instanceof ArrayBuffer) {
-            return new Uint8Array(data);
-        }
-
-        if (TransformBinaryData.HAS_BUFFER) {
-            return new Uint8Array(Buffer.from(data));
-        }
-
-        return new Uint8Array(data);
+    private _extractBytes(data: unknown): Uint8Array {
+        if (data instanceof Uint8Array) return data;
+        throw new TypeError('Binary data must be bytes');
     }
 
     private _restoreType(type: string, bytes: Uint8Array): any {
