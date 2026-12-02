@@ -314,6 +314,17 @@ describe('Utility Classes', () => {
       expect(result).toBe(event);
     });
 
+    it.each(['close', 'forceClose'] as const)('should still close a standard WebSocket that rejects the code in %s()', (method) => {
+      mockWs.close.mockImplementation((code?: number) => {
+        if (code !== undefined && code !== 1000 && (code < 3000 || code > 4999)) throw new DOMException('invalid code', 'InvalidAccessError');
+      });
+
+      wsForce[method](1009, 'Message too large');
+
+      expect(mockWs.close).toHaveBeenNthCalledWith(1, 1009, 'Message too large');
+      expect(mockWs.close).toHaveBeenNthCalledWith(2);
+    });
+
     it('should not let an unhandled socket error crash the process', () => {
       const emitter = new EventEmitter();
       const socket = Object.assign(emitter, { addEventListener: (type: string, listener: any) => emitter.on(type, listener) });

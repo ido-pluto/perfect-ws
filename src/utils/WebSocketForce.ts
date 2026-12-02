@@ -203,7 +203,12 @@ export class WebSocketForce<WSType extends WSLike = WSLike> {
     }
 
     close(code?: number, reason?: string): void {
-        this._ws.close(code, reason);
+        try {
+            this._ws.close(code, reason);
+        } catch {
+            // A standard WebSocket, in a browser or Node, only accepts the codes 1000 and 3000-4999 and throws for any other.
+            this._ws.close();
+        }
     }
 
     send(data: string | ArrayBuffer): void {
@@ -331,7 +336,7 @@ export class WebSocketForce<WSType extends WSLike = WSLike> {
             if (typeof anyWs.forceClose === 'function') {
                 try { anyWs.forceClose(code, reason); } catch { }
             }
-            this._ws.close(code, reason);
+            this.close(code, reason);
         } catch { }
 
         const closeEvent: CloseEvent = new CloseEvent('close', { code, reason, wasClean: false });
