@@ -28,6 +28,21 @@ router.config.pingReceiveTimeout = 30_000; // tolerate longer gaps (mobile netwo
 
 This is what catches connections that *look* open at the TCP level but have gone silent - a common failure mode for mobile clients moving between networks, or proxies that silently drop idle connections without sending a close frame.
 
+## Large messages on slow links
+
+A message is sent as one piece, so it has to arrive within the ACK wait (about 9s with the defaults) and before the receiver's `pingReceiveTimeout` (10s). Slower than that, the connection is closed and the message is sent again, which fails the same way. With the defaults a link needs roughly `size / 9s`: a 30MB message needs about 27 Mbit/s.
+
+For larger messages or slower links, raise these on both peers, to at least the longest transfer you expect:
+
+```typescript
+router.config.ackTimeout = 60_000;
+router.config.ackRetryDelays = [60_000];
+router.config.pingRequestTimeout = 60_000;
+router.config.pingReceiveTimeout = 60_000;
+```
+
+An 8MB message over a 400KB/s link failed with the defaults and arrived in 21 seconds with these settings. Where you can, send big files out of band (for example by URL) and keep messages small.
+
 ## Reconnect backoff
 
 - Core `PerfectWS.server().autoReconnect(url)` and the [auth classes](authentication.md) both wait before retrying a dropped connection - `config.delayBeforeReconnect` / `delayBeforeReconnect` respectively, both defaulting to 3s.
