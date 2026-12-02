@@ -328,6 +328,7 @@ for example `await remote.items.add(value)`. See the [PureRPC guide](docs/pure-r
 Messages are now MessagePack instead of BSON, so the v2 and v3 wire protocols are incompatible: upgrade both sides of a connection together. Several limits changed as well:
 
 - `maxMessageSize` is 30MB for every router and applies in both directions. Before login it is 64KB.
+- `PerfectWS` sends binary data as `Uint8Array`, a `Map` as an object, a `Set` as an array, and `-0` as `0`. [`PerfectWSAdvanced`](docs/serialization-and-transforms.md) keeps `Map`, `Set`, `Error` and `RegExp` as they are.
 - A `ClientHost` serves one server at a time and rejects a server with another id until the first leaves.
 - Optional [compression](docs/serialization-and-transforms.md#compression) is available through `config.compressionThreshold`.
 
