@@ -197,7 +197,29 @@ const remote = new RemoteClient({
 
 If the old socket is already closed (just not yet cleaned up), the host closes it immediately instead of waiting, so a genuinely dead connection never blocks a reconnect.
 
-A `ClientHost` serves one server at a time. A server with a different id is rejected while another is connected, and keeps retrying, so it works as a standby that takes over when the first one leaves.
+A `ClientHost` serves one server at a time by default. A server with a different id is rejected while another is connected, and keeps retrying, so it works as a standby that takes over when the first one leaves.
+
+## `ClientHost` with multiple servers
+
+Set `maxServers` to let several servers connect at once. Each gets its own router in `host.servers`, keyed by server id, because a request has to name the server it goes to:
+
+```typescript
+const host = new ClientHost({
+  password: 'shared-secret',
+  maxServers: Infinity,
+  routerConfig: { sendRequestRetries: 10 }, // applied to every server's router
+});
+host.start();
+
+await host.servers.get('worker-7')?.request('convert', { file });
+```
+
+- `await host.broadcast('restart', data, { timeout })` calls every connected server and returns `{ [serverId]: { data } | { error: { message, code } } }`. It is for quick requests: a server that is not connected is left out, and there are no callbacks or progress events (use a router from `host.servers` for those).
+- A server that reconnects with the same id gets its old router back, so a request that was running keeps going.
+- A server that leaves stays in `host.servers` (check `router.isServerConnected`). Call `host.forgetServer(id)` to close it and drop its router.
+- Once `maxServers` routers exist, a new server takes over the router of one that left. Requests still waiting on the old server are sent to the new one.
+- Use `initializeServer` to ask each server for its details at login, and keep them by `serverId` in your own map.
+- `host.router` is the router of the first server only. Prefer `host.servers` when `maxServers` is above 1.
 
 ## Auto-reconnect and backoff
 

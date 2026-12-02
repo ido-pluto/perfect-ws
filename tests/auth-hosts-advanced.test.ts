@@ -9,10 +9,11 @@ import { RemoteClient } from '../src/auth/ServerHost/RemoteClient.ts';
 import { ServerHost } from '../src/auth/ServerHost/ServerHost.ts';
 import { DEFAULT_DELAY_BEFORE_RECONNECT, DEFAULT_PASSWORD_FAILURE_RECONNECT_DELAY, DEFAULT_PASSWORD_RATE_LIMIT_MAX_ATTEMPTS, DEFAULT_PASSWORD_RATE_LIMIT_WINDOW_MS } from '../src/auth/config.ts';
 import { PerfectWS } from '../src/PerfectWS.ts';
+import { PerfectWSError } from '../src/PerfectWSError.ts';
 import { encodeMessage } from '../src/utils/messageCodec.ts';
 import { PerfectWSAdvanced } from '../src/PerfectWSAdvanced/PerfectWSAdvanced.ts';
 import { NetworkEventListener } from '../src/utils/NetworkEventListener.ts';
-import { WSLike } from '../src/utils/WebSocketForce.ts';
+import { WebSocketForce, WSLike } from '../src/utils/WebSocketForce.ts';
 import { sleep } from '../src/utils/sleepPromise.ts';
 import { waitFor } from './utils/waitFor.ts';
 import { PureRPC } from '../src/PerfectWSAdvanced/PureRPC.ts';
@@ -820,6 +821,152 @@ describe('auth hosts - a second server on one ClientHost', () => {
         await waitFor(() => host.serverId === 'second', 3000);
         await host.router.serverOpen;
         await expect(host.router.request('/who')).resolves.toBe('second');
+    });
+});
+
+describe('auth hosts - several servers on one ClientHost', () => {
+    const connectServers = async (ids: string[], options: Partial<ConstructorParameters<typeof ClientHost>[0]> = {}) => {
+        const { port, wss } = await nextServer();
+        const host = new ClientHost({ password: 'x', wsServer: wss, maxServers: Infinity, ...options });
+        const remotes = ids.map(id => {
+            const remote = new RemoteServer({ password: 'x', id, delayBeforeReconnect: 50 });
+            remote.router.on('/who', () => id);
+            return remote;
+        });
+        cleanupCallbacks.add(() => { remotes.forEach(remote => remote.stop()); host.stop(); });
+        host.start();
+        for (const remote of remotes) await remote.attachClient(`ws://localhost:${port}`);
+        await waitFor(() => host.servers.size === ids.length && [...host.servers.values()].every(router => router.isServerConnected), 3000);
+        return { host, remotes, port };
+    };
+
+    it('gives every server its own router', async () => {
+        const { host } = await connectServers(['a', 'b', 'c']);
+
+        expect([...host.servers.keys()].sort()).toEqual(['a', 'b', 'c']);
+        for (const id of ['a', 'b', 'c']) {
+            await expect(host.servers.get(id)!.request('/who')).resolves.toBe(id);
+        }
+    });
+
+    it('applies routerConfig to the router of every server', async () => {
+        const { host } = await connectServers(['a', 'b'], { routerConfig: { sendRequestRetries: 7 } });
+
+        expect([...host.servers.values()].map(router => router.config.sendRequestRetries)).toEqual([7, 7]);
+        expect(host.router.config.sendRequestRetries).toBe(7);
+    });
+
+    it('turns away a server over maxServers and takes it when one leaves', async () => {
+        const { host, remotes, port } = await connectServers(['a', 'b'], { maxServers: 2 });
+        const third = new RemoteServer({ password: 'x', id: 'c', delayBeforeReconnect: 50 });
+        third.router.on('/who', () => 'c');
+        cleanupCallbacks.add(() => third.stop());
+
+        await third.attachClient(`ws://localhost:${port}`);
+        await sleep(300);
+        expect([...host.servers.keys()].sort()).toEqual(['a', 'b']);
+
+        remotes[0].stop();
+        await waitFor(() => host.servers.has('c'), 3000);
+        await expect(host.servers.get('c')!.request('/who')).resolves.toBe('c');
+        expect(host.servers.has('a')).toBe(false);
+    });
+
+    it('keeps a running request when its server reconnects', async () => {
+        const { host, remotes } = await connectServers(['a', 'b']);
+        let finish!: () => void;
+        const finished = new Promise<void>(resolve => { finish = resolve; });
+        const job = vi.fn(async () => { await finished; return 'finished'; });
+        remotes[0].router.on('/job', job);
+        const routerOfA = host.servers.get('a')!;
+        const events = new NetworkEventListener();
+        const resumed = vi.fn();
+        events.on('___request.connected', resumed);
+
+        const result = routerOfA.request('/job', {}, { events, timeout: 10_000 });
+        result.catch(() => { });
+        await waitFor(() => job.mock.calls.length === 1, 3000);
+        [...remotes[0].clients.values()][0].close(3000, 'network drop');
+        await waitFor(() => resumed.mock.calls.length === 1, 3000);
+        finish();
+
+        await expect(result).resolves.toBe('finished');
+        expect(host.servers.get('a')).toBe(routerOfA);
+        expect(job).toHaveBeenCalledOnce();
+    }, 15000);
+
+    it('broadcasts a request to every connected server and reports each answer or error', async () => {
+        const { host, remotes } = await connectServers(['a', 'b', 'c']);
+        remotes[1].router.on('/pick', () => { throw new PerfectWSError('b refuses', 'refused'); });
+        remotes[0].router.on('/pick', () => 'from a');
+        remotes[2].router.on('/pick', () => 'from c');
+        remotes[2].stop();
+        await waitFor(() => !host.servers.get('c')!.isServerConnected, 3000);
+
+        const answers = await host.broadcast('/pick', { value: 1 }, { timeout: 2000 });
+
+        expect(answers).toEqual({
+            a: { data: 'from a' },
+            b: { error: { message: 'b refuses', code: 'refused' } },
+        });
+    });
+
+    it('closes one server and drops its router on forgetServer', async () => {
+        const { host, remotes } = await connectServers(['a', 'b']);
+        const closed = vi.fn();
+        [...remotes[0].clients.values()][0].addEventListener('close', closed);
+
+        host.forgetServer('a');
+        host.forgetServer('never-connected');
+
+        expect([...host.servers.keys()]).toEqual(['b']);
+        await waitFor(() => closed.mock.calls.length === 1, 3000);
+    });
+
+    it('logs the name of the server that left', async () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        const { remotes } = await connectServers(['a', 'b'], { logAuthFlow: true });
+
+        remotes[0].stop();
+
+        await waitFor(() => log.mock.calls.some(([line]) => String(line).includes('Server disconnected (a;')), 3000);
+        expect(log.mock.calls.some(([line]) => String(line).includes('Server disconnected (b;'))).toBe(false);
+    });
+
+    it('closes every server when it stops', async () => {
+        const { host, remotes } = await connectServers(['a', 'b', 'c']);
+        const closed = vi.fn();
+        remotes.forEach(remote => [...remote.clients.values()][0].addEventListener('close', closed));
+
+        host.stop();
+
+        await waitFor(() => closed.mock.calls.length === 3, 3000);
+        expect(host.servers.size).toBe(0);
+    });
+
+    it('accepts only maxServers servers that finish logging in at the same moment', async () => {
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        class SlowClientHost extends ClientHost {
+            protected override async initializeServer() {
+                await gate;
+            }
+        }
+        const { port, wss } = await nextServer();
+        const host = new SlowClientHost({ password: 'x', wsServer: wss });
+        const remotes = ['a', 'b'].map(id => new RemoteServer({ password: 'x', id, autoReconnect: false }));
+        cleanupCallbacks.add(() => { remotes.forEach(remote => remote.stop()); host.stop(); });
+        host.start();
+        for (const remote of remotes) await remote.attachClient(`ws://localhost:${port}`);
+        await sleep(200);
+        const closeSocket = vi.spyOn(WebSocketForce.prototype, 'close');
+
+        release();
+
+        await waitFor(() => host.servers.size === 1, 3000);
+        await sleep(200);
+        expect(host.servers.size).toBe(1);
+        expect(closeSocket).toHaveBeenCalledWith(3000, 'Another server is already connected');
     });
 });
 

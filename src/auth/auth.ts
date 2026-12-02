@@ -1,4 +1,4 @@
-import { ClientHost, ClientHostOptions, InitializedServer } from "./ClientHost/ClientHost.js"
+import { BroadcastResult, ClientHost, ClientHostOptions, InitializedServer } from "./ClientHost/ClientHost.js"
 import { InitializeRemoteServer, RemoteServer, RemoteServerOptions } from "./ClientHost/RemoteServer.js"
 import { RemoteClient, InitializeRemoteClient, RemoteClientOptions } from "./ServerHost/RemoteClient.js";
 import { InitializedClient, ServerHost, ServerHostOptions } from "./ServerHost/ServerHost.js";
@@ -14,6 +14,7 @@ const serverHost = {
 };
 
 export type {
+    BroadcastResult,
     ClientHostOptions,
     InitializedServer,
     RemoteClientOptions,

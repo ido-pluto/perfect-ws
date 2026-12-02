@@ -18,4 +18,4 @@ export type { WSDataMiddleware } from './middleware/dataMiddleware.js';
 export type { WSListenCallback, WSCallbackOptions, WSListenCallbackSend, WSRequestOptions, WSErrorShape, PerfectWSConfig, WSClientOptions, WSClientResult, WSServerOptions, WSServerResult } from './PerfectWS.js';
 export type { PerfectWSSubRoute as PerfectWSRouter } from './PerfectWSSubRoute.js';
 export type { WSLike } from './utils/WebSocketForce.js';
-export type { ClientHostOptions, InitializedServer, RemoteClientOptions, InitializeRemoteClient, ServerHostOptions, InitializedClient, RemoteServerOptions, InitializeRemoteServer } from './auth/auth.js';
+export type { BroadcastResult, ClientHostOptions, InitializedServer, RemoteClientOptions, InitializeRemoteClient, ServerHostOptions, InitializedClient, RemoteServerOptions, InitializeRemoteServer } from './auth/auth.js';

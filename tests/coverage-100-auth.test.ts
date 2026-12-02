@@ -180,7 +180,7 @@ describe('ClientHost remaining failure paths', () => {
         cleanups.push(() => host.stop());
         vi.spyOn(host as any, '_passwordValidation').mockResolvedValue(true);
         vi.spyOn(host as any, '_getServerId').mockResolvedValue('server');
-        vi.spyOn((host as any)._client, 'setServer').mockImplementation(() => {
+        vi.spyOn((host as any)._firstClient, 'setServer').mockImplementation(() => {
             throw new Error('released');
         });
         const open = rawSocket();
@@ -197,7 +197,8 @@ describe('ClientHost remaining failure paths', () => {
         cleanups.push(() => host.stop());
         vi.spyOn(host as any, '_passwordValidation').mockResolvedValue(true);
         vi.spyOn(host as any, '_getServerId').mockResolvedValue('second');
-        (host as any)._lastSocket = new WebSocketForce(rawSocket().ws);
+        const connectedSocket = new WebSocketForce(rawSocket().ws);
+        (host as any)._servers.set('first', { client: (host as any)._firstClient, ws: connectedSocket });
         (host as any)._lastServerId = 'first';
         const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
         const open = rawSocket();
@@ -205,7 +206,7 @@ describe('ClientHost remaining failure paths', () => {
         await (host as any)._onConnection(open.ws);
 
         expect(open.ws.close).toHaveBeenCalledWith(3000, 'Another server is already connected');
-        expect(log).toHaveBeenCalledWith('[PerfectWS::ClientHost] Server rejected - first is already connected (second)');
+        expect(log).toHaveBeenCalledWith('[PerfectWS::ClientHost] Server rejected - 1 already connected (second)');
         expect(host.serverId).toBe('first');
     });
 
