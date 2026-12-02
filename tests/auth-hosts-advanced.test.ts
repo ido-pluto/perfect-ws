@@ -970,6 +970,70 @@ describe('auth hosts - several servers on one ClientHost', () => {
     });
 });
 
+describe('auth hosts - hook options', () => {
+    it('runs initializeMethods and initializeClient given as options on ServerHost and RemoteClient', async () => {
+        const { port, wss } = await nextServer();
+        const answers: string[] = [];
+        const host = new ServerHost({
+            password: 'x',
+            wsServer: wss,
+            initializeClient: async (router) => { answers.push(await router.request('capabilities')); },
+        });
+        const remote = new RemoteClient({
+            password: 'x',
+            url: `ws://localhost:${port}`,
+            initializeMethods: (router) => { router.on('capabilities', () => 'from the client'); },
+        });
+        cleanupCallbacks.add(() => { remote.stop(); host.stop(); });
+
+        host.start();
+        remote.start();
+        await remote.router.serverOpen;
+
+        expect(answers).toEqual(['from the client']);
+    });
+
+    it('runs initializeMethods and initializeServer given as options on ClientHost and RemoteServer', async () => {
+        const { port, wss } = await nextServer();
+        const answers: string[] = [];
+        const host = new ClientHost({
+            password: 'x',
+            wsServer: wss,
+            initializeServer: async (router) => { answers.push(await router.request('capabilities')); },
+        });
+        const remote = new RemoteServer({
+            password: 'x',
+            initializeMethods: (router) => { router.on('capabilities', () => 'from the server'); },
+        });
+        cleanupCallbacks.add(() => { remote.stop(); host.stop(); });
+
+        host.start();
+        await remote.attachClient(`ws://localhost:${port}`);
+        await host.router.serverOpen;
+
+        expect(answers).toEqual(['from the server']);
+    });
+
+    it('turns the connection away when a hook option throws', async () => {
+        const { port, wss } = await nextServer();
+        const serverHost = new ServerHost({ password: 'x', wsServer: wss, initializeClient: () => { throw new Error('client not allowed'); } });
+        const remoteClient = new RemoteClient({ password: 'x', url: `ws://localhost:${port}`, autoReconnect: false });
+        const second = await nextServer();
+        const clientHost = new ClientHost({ password: 'x', wsServer: second.wss, initializeServer: () => { throw new Error('server not allowed'); } });
+        const remoteServer = new RemoteServer({ password: 'x', autoReconnect: false });
+        cleanupCallbacks.add(() => { remoteClient.stop(); serverHost.stop(); remoteServer.stop(); clientHost.stop(); });
+
+        serverHost.start();
+        remoteClient.start();
+        clientHost.start();
+        await remoteServer.attachClient(`ws://localhost:${second.port}`);
+        await sleep(300);
+
+        expect(serverHost.clients.size).toBe(0);
+        expect(clientHost.servers.size).toBe(0);
+    });
+});
+
 describe('auth hosts - request bursts', () => {
     it('keeps the connection when more requests are sent at once than ACK slots exist', async () => {
         const { port, wss } = await nextServer();

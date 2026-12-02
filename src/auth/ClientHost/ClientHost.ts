@@ -31,6 +31,8 @@ export type ClientHostOptions<Constructor extends typeof PerfectWS = typeof Perf
     fullTrustedRPC?: boolean;
     /** Protocol implementation for the persistent router. Defaults to the base PerfectWS. */
     perfectWSConstructor?: Constructor;
+    /** Runs after a server logs in and before it is attached. Throw to turn the connection away. Same as overriding `initializeServer`. */
+    initializeServer?: (router: ReturnType<typeof PerfectWS.client>['router'], options: InitializedServer) => any | Promise<any>;
     /** Max concurrent connections (pending + attached). Defaults to 10_000. */
     maxConnections?: number;
     /**
@@ -395,7 +397,7 @@ export class ClientHost<Constructor extends typeof PerfectWS = typeof PerfectWS>
      * This is a simple PerfectWS router - does not use the perfectWSConstructor for internal initialization.
      */
     protected initializeServer(router: ReturnType<typeof PerfectWS.client>['router'], options: InitializedServer): any | Promise<any> {
-
+        return this._options.initializeServer?.(router, options);
     }
 
     public stop() {

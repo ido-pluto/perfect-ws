@@ -39,6 +39,8 @@ export type RemoteServerOptions<Constructor extends typeof PerfectWS = typeof Pe
     fullTrustedRPC?: boolean;
     /** Protocol implementation for the persistent router. Defaults to the base PerfectWS. */
     perfectWSConstructor?: Constructor;
+    /** Registers the methods the host can call while it logs this server in. Same as overriding `initializeMethods`. */
+    initializeMethods?: (router: ReturnType<typeof PerfectWS.server>['router'], options: InitializeRemoteServer) => any | Promise<any>;
 };
 
 export type InitializeRemoteServer = {
@@ -289,7 +291,7 @@ export class RemoteServer<Constructor extends typeof PerfectWS = typeof PerfectW
      * This is a simple PerfectWS router - does not use the perfectWSConstructor for internal initialization.
      */
     protected initializeMethods(router: ReturnType<typeof PerfectWS.server>['router'], options: InitializeRemoteServer): any | Promise<any> {
-
+        return this._options.initializeMethods?.(router, options);
     }
 
     public stop() {

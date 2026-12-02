@@ -125,7 +125,7 @@ new ServerHost({ password: 'shared-secret', debugging: false, logAuthFlow: true 
 
 ## Connection lifecycle hooks
 
-Override `initializeClient`/`initializeServer`/`initializeMethods` in a subclass to run code after authentication but before the connection is promoted to "live". They run in pairs, one on each side of the connection, and **the router each hook receives plays whichever PerfectWS role lets that side talk to the other during the handshake** - it's not the same role the class settles into afterward:
+Pass `initializeClient`/`initializeServer`/`initializeMethods` as options (or override them in a subclass) to run code after authentication but before the connection is promoted to "live". They run in pairs, one on each side of the connection, and **the router each hook receives plays whichever PerfectWS role lets that side talk to the other during the handshake** - it's not the same role the class settles into afterward:
 
 - The **host** classes (`ServerHost.initializeClient`, `ClientHost.initializeServer`) always receive a **client** - a temporary `PerfectWS.client()` you can call `.request()` on, to ask the connecting remote something before finishing the handshake. This is true even for `ServerHost`, whose *real*, persistent router (`host.router`) is a server - during the handshake specifically, the host is the one asking questions, so it's temporarily a client.
 - The **remote** classes (`RemoteClient.initializeMethods`, `RemoteServer.initializeMethods`) always receive a **server** - the same temporary `PerfectWS.server()` already handling the built-in password/id handshake requests. Register `.on()` handlers on it for the host side to call into.
@@ -133,42 +133,31 @@ Override `initializeClient`/`initializeServer`/`initializeMethods` in a subclass
 Put together, this lets you run your own request/response exchange during the handshake, in addition to the built-in password + id: the remote side registers a method, the host side calls it.
 
 ```typescript
-import {
-  PerfectWS,
-  RemoteClient,
-  ServerHost,
-  type InitializedClient,
-  type InitializeRemoteClient,
-} from 'perfect-ws';
-
-type HostHandshakeRouter = ReturnType<typeof PerfectWS.client>['router'];
-type RemoteHandshakeRouter = ReturnType<typeof PerfectWS.server>['router'];
+import { RemoteClient, ServerHost } from 'perfect-ws';
 
 // Remote side - registers a handshake-time method the host can call.
-class MyRemoteClient extends RemoteClient {
-  protected override initializeMethods(
-    router: RemoteHandshakeRouter,
-    _options: InitializeRemoteClient,
-  ) {
+const remote = new RemoteClient({
+  password: 'shared-secret',
+  url: 'ws://localhost:8080',
+  initializeMethods(router) {
     router.on('capabilities', () => ({ version: 2, features: ['streaming'] }));
-  }
-}
+  },
+});
 
 // Host side - calls it before deciding whether to accept the connection.
-class MyServerHost extends ServerHost {
-  protected override async initializeClient(
-    router: HostHandshakeRouter,
-    { clientId }: InitializedClient,
-  ) {
+const host = new ServerHost({
+  password: 'shared-secret',
+  port: 8080,
+  async initializeClient(router, { clientId }) {
     const caps = await router.request('capabilities', {});
     if (caps.version < 2) {
       throw new Error(`client ${clientId} is too old`); // rejects the connection
     }
-  }
-}
+  },
+});
 ```
 
-Full signatures:
+Full signatures (the same for the option and for the method in a subclass):
 
 - `ServerHost.initializeClient(client, { ws, clientId, request })`
 - `ClientHost.initializeServer(client, { ws, serverId, request })`
@@ -181,7 +170,7 @@ Full signatures:
 
 Both routers are disposable and scoped to this one handshake - once it finishes, each side's temporary router is unregistered (its message listener is detached from the socket) and the real, persistent router (`.router`, on whichever class applies) takes over the same connection. Anything you registered with `.on()` on the temporary server becomes unreachable at that point, so don't rely on those routes still existing after the handshake - register any routes meant for ongoing use on the real router instead (e.g. `host.router.on(...)`, outside these hooks).
 
-These must be overridden as ordinary class methods (`protected override foo() {}`), not reassigned as instance properties - the base implementations are plain prototype methods specifically so subclassing works with normal JS/TS inheritance.
+The options are plain functions, so they have no `this`; keep any state they need in the surrounding scope. To use a subclass instead, override the hook as an ordinary class method (`protected override foo() {}`) and do not reassign it as an instance property. The base method is what calls the option, so a subclass that overrides it replaces the option unless it calls `super`.
 
 ## Reconnecting with the same id
 

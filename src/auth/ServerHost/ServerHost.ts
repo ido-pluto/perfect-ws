@@ -29,6 +29,8 @@ export type ServerHostOptions<Constructor extends typeof PerfectWS = typeof Perf
     host?: string;
     /** Protocol implementation for the persistent router. Defaults to the base PerfectWS. */
     perfectWSConstructor?: Constructor;
+    /** Runs after a client logs in and before it is attached. Throw to turn the connection away. Same as overriding `initializeClient`. */
+    initializeClient?: (router: ReturnType<typeof PerfectWS.client>['router'], options: InitializedClient) => any | Promise<any>;
     /** Max concurrent connections (pending + attached). Defaults to `DEFAULT_MAX_CONNECTIONS`. */
     maxConnections?: number;
     /** Max incoming WebSocket message size in bytes. Defaults to `DEFAULT_MAX_MESSAGE_SIZE` (30MB). */
@@ -301,7 +303,7 @@ export class ServerHost<Constructor extends typeof PerfectWS = typeof PerfectWS>
      * This is a simple PerfectWS router - does not use the perfectWSConstructor for internal initialization.
      */
     protected initializeClient(router: ReturnType<typeof PerfectWS.client>['router'], options: InitializedClient): any | Promise<any> {
-
+        return this._options.initializeClient?.(router, options);
     }
 
     stop() {
