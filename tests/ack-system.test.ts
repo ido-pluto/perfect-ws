@@ -77,30 +77,14 @@ describe('ACK System Tests', () => {
             const mockWs = createMockWebSocket();
             mockWs.readyState = 1; // OPEN
 
-            // Track the packet ID that gets generated
-            let generatedPacketId: string | null = null;
-            const originalSendJSON = privateMethods._sendJSON.bind(privateMethods);
-            privateMethods._sendJSON = vi.fn((data: any) => {
-                if (data.packetId) {
-                    generatedPacketId = data.packetId;
-                }
-                return originalSendJSON(data, new WebSocketForce(mockWs as any));
-            });
-
-            // Start sending
             const sendPromise = privateMethods._sendWithAck(
                 { method: 'test', requestId: 'req1' },
                 new WebSocketForce(mockWs as any)
             );
 
-            // Wait for packet ID to be generated
-            await new Promise(resolve => setTimeout(resolve, 10));
-
-            // Immediately resolve the ACK
-            if (generatedPacketId) {
-                const pending = privateMethods._pendingAcks.get(generatedPacketId);
-                if (pending) pending.resolve();
-            }
+            await vi.waitFor(() => expect(privateMethods._pendingAcks.size).toBe(1));
+            const [pending] = privateMethods._pendingAcks.values();
+            pending.resolve();
 
             await sendPromise;
 
