@@ -19,27 +19,17 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            tests/browser/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Install modules
         run: npm ci --ignore-scripts
       - name: Build
         run: npm run build
       - name: Test
-        run: npm run test:coverage
+        run: npm run test:coverage:run
       - name: Generate coverage badge
         run: npm run generate-coverage-badge
       - name: Verify package contents
         run: npm run test:package
-      - name: Install browser acceptance modules
-        working-directory: tests/browser
-        run: npm ci --ignore-scripts
-      - name: Install Chromium
-        working-directory: tests/browser
-        run: npx playwright install --with-deps chromium
-      - name: Test browser and Node interoperability
-        run: npm run test:browser
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
@@ -50,6 +40,63 @@ jobs:
         with:
           name: "coverage"
           path: "coverage"
+
+  gc:
+    name: Garbage collection tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install modules
+        run: npm ci --ignore-scripts
+      - name: Build
+        run: npm run build
+      - name: Test
+        run: npm run test:gc:run
+
+  browser:
+    name: Browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tests/browser/package-lock.json
+      - name: Install modules
+        run: npm ci --ignore-scripts
+      - name: Install browser acceptance modules
+        working-directory: tests/browser
+        run: npm ci --ignore-scripts
+      - name: Get Playwright version
+        id: playwright
+        working-directory: tests/browser
+        run: echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Chromium
+        id: chromium-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium
+        if: steps.chromium-cache.outputs.cache-hit != 'true'
+        working-directory: tests/browser
+        run: npx playwright install --with-deps chromium
+      - name: Install Chromium system packages
+        if: steps.chromium-cache.outputs.cache-hit == 'true'
+        working-directory: tests/browser
+        run: npx playwright install-deps chromium
+      - name: Test browser and Node interoperability
+        run: npm run test:browser
 
   release:
     name: Release
@@ -67,6 +114,8 @@ jobs:
       pull-requests: write
     needs:
       - build
+      - gc
+      - browser
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
